@@ -1,0 +1,410 @@
+.lesson {
+  height: 100dvh;
+  min-height: 640px;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) clamp(320px, 29vw, 420px);
+  gap: 16px 20px;
+  padding: 16px 24px 20px;
+}
+.lesson-head {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 18px;
+}
+.lesson-head h1 {
+  font-size: 30px;
+}
+.lesson-head p {
+  font-size: 15px;
+  line-height: 1.3;
+}
+.lesson-tools {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-left: auto;
+}
+.lesson-tools .btn--small {
+  padding-inline: 13px;
+}
+.view-buttons {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Khung mô hình */
+.stage {
+  position: relative;
+  overflow: hidden;
+  border-radius: 28px;
+  background: var(--sky);
+}
+.stage-host,
+.fold-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.stage-host {
+  overflow: hidden;
+}
+.fold-canvas {
+  display: block;
+  outline: 0;
+  touch-action: none;
+  cursor: grab;
+}
+.fold-canvas:active {
+  cursor: grabbing;
+}
+.fold-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  opacity: 0;
+  font: 700 18px/1 var(--display);
+}
+.fold-label--point {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin: -40px 0 0 -17px;
+  border-radius: 50%;
+  background: var(--sun);
+}
+.fold-label--ruler {
+  margin: -9px 0 0 -40px;
+}
+.papers {
+  position: absolute;
+  left: 18px;
+  bottom: 18px;
+  display: flex;
+  gap: 8px;
+}
+.paper-swatch {
+  width: 46px;
+  height: 46px;
+  border: 3px solid #fff;
+  border-radius: 8px;
+  transition: transform 0.15s;
+}
+.paper-swatch[aria-pressed='true'] {
+  transform: translateY(-8px) rotate(-6deg);
+  border-color: var(--ink);
+}
+.stage-fail {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  padding: 32px;
+  text-align: center;
+  font: 700 22px/1.4 var(--display);
+}
+
+/* Lời hướng dẫn */
+.panel {
+  position: relative;
+  overflow: hidden auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 28px;
+  border-radius: 28px;
+  background: var(--white);
+  font-size: 20px;
+}
+.panel::before,
+.panel::after {
+  content: '';
+  margin-block: auto;
+}
+.panel h2 {
+  font-size: clamp(32px, 2.9vw, 42px);
+}
+.panel-figure {
+  color: var(--pink-deep);
+  font: 700 22px/1.2 var(--display);
+}
+.panel-figure span {
+  color: var(--ink-soft);
+  font: 500 16px/1.2 'Be Vietnam Pro', system-ui, sans-serif;
+}
+.panel-tip {
+  padding: 14px 18px;
+  border-radius: 18px;
+  background: #e2f6ff;
+  font-size: 17px;
+}
+.panel-actions {
+  display: grid;
+  gap: 14px;
+  margin-top: 8px;
+}
+.panel-actions .btn {
+  --face: var(--sun);
+  --edge: var(--sun-deep);
+}
+.confetti {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.confetti i {
+  position: absolute;
+  top: -20px;
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
+  opacity: 0;
+  animation: fall 2.4s cubic-bezier(0.3, 0.2, 0.6, 1);
+}
+@keyframes fall {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 1;
+    transform: translateY(110vh) rotate(540deg);
+  }
+}
+
+/* Điều khiển */
+.controls {
+  grid-column: 1 / -1;
+}
+.buttons,
+.buttons-main,
+.buttons-options {
+  display: flex;
+  gap: 10px;
+}
+.buttons {
+  align-items: center;
+}
+.btn--round {
+  width: 56px;
+  padding: 0;
+}
+/* Giữ bề rộng để hàng nút không nhảy khi đổi chữ. */
+.buttons-main .btn:nth-child(2) {
+  min-width: 158px;
+}
+.btn--calling {
+  animation: calling 1.3s ease-in-out infinite;
+}
+@keyframes calling {
+  50% {
+    box-shadow: 0 5px 0 var(--edge), 0 0 0 7px #fff;
+  }
+}
+.seek {
+  position: relative;
+  height: 44px;
+  display: grid;
+  align-items: center;
+}
+.seek-track,
+.steps {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.seek-track i {
+  height: 16px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #fff;
+}
+.seek-track b {
+  display: block;
+  height: 100%;
+  background: var(--pink);
+  transform-origin: 0 0;
+}
+.seek input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.seek-knob {
+  position: absolute;
+  top: 50%;
+  width: 30px;
+  height: 30px;
+  margin: -15px 0 0 -15px;
+  border: 5px solid #fff;
+  border-radius: 50%;
+  background: var(--pink-deep);
+  box-shadow: 0 2px 6px #1c2b5a55;
+  pointer-events: none;
+}
+.seek input:focus-visible ~ .seek-knob {
+  outline: 4px solid var(--ink);
+  outline-offset: 2px;
+}
+.steps {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.steps button {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 84px;
+  padding: 0;
+  border: 4px solid transparent;
+  border-radius: 16px;
+  background: var(--sky);
+}
+.steps button:hover {
+  background: #7ad3fb;
+}
+.steps button[aria-current] {
+  border-color: var(--ink);
+}
+.steps img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.steps span {
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #fff;
+  font: 700 16px/25px var(--display);
+}
+.steps [aria-current] span {
+  background: var(--ink);
+  color: #fff;
+}
+
+/* Nhường chỗ để topbar vẫn gọn trong một hàng. */
+@media (max-width: 1500px) {
+  .lesson-head p {
+    display: none;
+  }
+}
+
+/* Không đủ một hàng: góc nhìn ở hàng trên, nút gấp ở hàng dưới. */
+@media (max-width: 1340px) {
+  .lesson-tools {
+    display: contents;
+  }
+  .view-buttons {
+    margin-left: auto;
+  }
+  .buttons {
+    order: 1;
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
+@media (max-width: 860px) {
+  .lesson {
+    height: auto;
+    min-height: 100dvh;
+    grid-template: auto 41dvh auto auto / minmax(0, 1fr);
+    gap: 12px;
+    padding: 12px 12px 0;
+  }
+  /* Trang cuộn được trên điện thoại nên topbar bám mép trên. */
+  .lesson-head {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    margin: -12px -12px 0;
+    padding: 12px 12px 10px;
+    background: var(--sun);
+  }
+  .buttons-main {
+    width: 100%;
+  }
+  /* Hàng trên: về danh sách và góc nhìn. Hàng dưới: nút gấp. Tên bài chỉ còn cho trình đọc màn hình. */
+  .lesson-title {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .lesson-head .btn--small {
+    gap: 6px;
+    padding-inline: 10px;
+    font-size: 15px;
+  }
+  .view-buttons {
+    gap: 8px;
+  }
+  .papers {
+    left: 10px;
+    bottom: 10px;
+    gap: 6px;
+  }
+  .paper-swatch {
+    width: 44px;
+    height: 44px;
+  }
+  .panel {
+    padding: 20px;
+    gap: 10px;
+    font-size: 18px;
+  }
+  .panel h2 {
+    font-size: 28px;
+  }
+  .controls {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    margin-inline: -12px;
+    padding: 0 12px 14px;
+    background: var(--sun);
+  }
+  .steps {
+    grid-auto-columns: 84px;
+    overflow-x: auto;
+    padding-bottom: 6px;
+    scrollbar-width: none;
+  }
+  .steps button {
+    height: 64px;
+  }
+  .buttons-main .btn {
+    flex: 1;
+    padding-inline: 12px;
+    font-size: 18px;
+  }
+  .buttons-main .btn--round {
+    flex: none;
+  }
+  .buttons-main .btn:nth-child(2) {
+    min-width: 0;
+  }
+  .buttons-options {
+    display: none;
+  }
+}

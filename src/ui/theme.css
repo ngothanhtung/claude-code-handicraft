@@ -1,0 +1,125 @@
+:root {
+  color-scheme: light;
+  --sun: #ffd43b;
+  --sun-deep: #f2b705;
+  --sky: #4fc3f7;
+  --sky-deep: #1b9fdc;
+  --pink: #ff4f81;
+  --pink-deep: #c4265a;
+  --leaf: #3ccf6e;
+  --leaf-deep: #1f9e4c;
+  --white: #fff;
+  --ink: #1c2b5a;
+  --ink-soft: #4c5a87;
+  --line: #dfe6f7;
+  --display: 'Baloo 2', 'Be Vietnam Pro', system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+  min-width: 0;
+}
+body {
+  margin: 0;
+  background: var(--sun);
+  color: var(--ink);
+  font: 500 18px/1.6 'Be Vietnam Pro', system-ui, sans-serif;
+}
+h1,
+h2,
+h3 {
+  margin: 0;
+  font-family: var(--display);
+  font-weight: 700;
+  line-height: 1.12;
+  text-wrap: balance;
+}
+p {
+  margin: 0;
+}
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+a {
+  color: inherit;
+}
+:focus-visible {
+  outline: 4px solid var(--ink);
+  outline-offset: 3px;
+}
+
+/* Nút dày như miếng bìa cắt, bấm vào thì lún xuống. */
+.btn {
+  --face: var(--white);
+  --edge: #c9d3ec;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 8px 22px;
+  border: 0;
+  border-radius: 18px;
+  background: var(--face);
+  box-shadow: 0 5px 0 var(--edge);
+  font: 700 20px/1.1 var(--display);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: transform 0.1s, box-shadow 0.1s;
+}
+.btn:hover {
+  filter: brightness(1.04);
+}
+.btn:active {
+  transform: translateY(4px);
+  box-shadow: 0 1px 0 var(--edge);
+}
+.btn:disabled {
+  --face: #fff0b0;
+  --edge: #e8c64a;
+  color: #8a7a3a;
+  cursor: default;
+  filter: none;
+}
+.btn svg {
+  width: 24px;
+  height: 24px;
+  fill: currentColor;
+  flex: none;
+}
+.btn--main {
+  --face: var(--pink-deep);
+  --edge: #8d1840;
+  color: #fff;
+}
+.btn--small {
+  min-height: 48px;
+  padding: 6px 16px;
+  font-size: 17px;
+}
+.btn[aria-pressed='true'] {
+  --face: var(--ink);
+  --edge: #0c1637;
+  color: #fff;
+}
+.notice {
+  min-height: 100dvh;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 20px;
+  padding: 24px;
+  text-align: center;
+  font: 700 26px/1.3 var(--display);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

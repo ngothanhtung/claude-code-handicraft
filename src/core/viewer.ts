@@ -1,0 +1,681 @@
+/**
+ * Dựng cảnh 3D của một bài gấp bằng Babylon.js. Không phụ thuộc React:
+ * đưa vào một phần tử HTML, dữ liệu bài và bộ phát, nhận lại cảnh đã chạy.
+ */
+import { ArcRotateCamera } from '@babylonjs/core/Cameras/arcRotateCamera';
+import { Engine } from '@babylonjs/core/Engines/engine';
+import { DirectionalLight } from '@babylonjs/core/Lights/directionalLight';
+import { HemisphericLight } from '@babylonjs/core/Lights/hemisphericLight';
+import { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator';
+import '@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent';
+import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
+import { Color3, Color4 } from '@babylonjs/core/Maths/math.color';
+import { Matrix, Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { CreateCylinder } from '@babylonjs/core/Meshes/Builders/cylinderBuilder';
+import { CreateGround } from '@babylonjs/core/Meshes/Builders/groundBuilder';
+import { CreateTube } from '@babylonjs/core/Meshes/Builders/tubeBuilder';
+import { Mesh } from '@babylonjs/core/Meshes/mesh';
+import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
+import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
+import { Scene } from '@babylonjs/core/scene';
+import { ShadowOnlyMaterial } from '@babylonjs/materials/shadowOnly/shadowOnlyMaterial';
+import { clamp, ease, lerp, rad, seg, trackAt } from './math';
+import { type CreaseSegment, Paper, type PaperState } from './paper';
+import type { Player } from './player';
+import type { ArrowDef, Lesson, Scenery, Track, Vec3 } from './types';
+
+const hex = (c: string) => Color3.FromHexString(c);
+const FOLD_ARROW_TIME = [0.08, 0.24, 0.5, 0.66] as const;
+const SHADOW = 0.34;
+
+interface CreaseMark {
+  mesh: Mesh;
+  material: StandardMaterial;
+  /** x, y trên tờ giấy gốc và độ nhô khỏi mặt giấy. */
+  points: Vec3[];
+  buffer: Float32Array;
+  opacity: (p: number) => number;
+}
+interface Arrow {
+  def: ArrowDef;
+  node: TransformNode;
+  path: Vector3[];
+  tube: Mesh;
+  tip: Mesh;
+  drawn: number;
+}
+interface Label {
+  element: HTMLElement;
+  show: Track;
+  place: () => Vec3;
+  /** Ẩn khi nhìn từ dưới lên. */
+  topOnly: boolean;
+}
+
+export interface SnapshotOptions {
+  progress: number;
+  alpha: number;
+  beta: number;
+  radius: number;
+  width: number;
+  height: number;
+}
+
+export class FoldViewer {
+  private readonly host: HTMLElement;
+  private readonly lesson: Lesson;
+  private readonly player: Player;
+  private readonly canvas = document.createElement('canvas');
+  private readonly engine: Engine;
+  private readonly scene: Scene;
+  private readonly camera: ArcRotateCamera;
+  private readonly sun: DirectionalLight;
+  private readonly paper: Paper;
+  private readonly root: TransformNode;
+  private readonly front: Mesh;
+  private readonly back: Mesh;
+  private readonly backMaterial: StandardMaterial;
+  private readonly ground: Mesh;
+  private readonly groundMaterial: ShadowOnlyMaterial;
+  private readonly scenery?: Scenery;
+  private readonly arrowMaterial: StandardMaterial;
+  private readonly marks: CreaseMark[] = [];
+  private readonly arrows: Arrow[] = [];
+  private readonly labels: Label[] = [];
+  private readonly ruler?: { node: TransformNode; material: StandardMaterial };
+  private readonly resizeObserver: ResizeObserver;
+
+  private readonly positions: Float32Array;
+  private readonly normals: Float32Array;
+  private readonly backNormals: Float32Array;
+  private readonly colors: Float32Array;
+  private readonly rim: Float32Array;
+  private normalSign = 0;
+
+  private readonly target = new Vector3();
+  private paperState: PaperState;
+  private centreY = 0;
+  private zoom = 1;
+  private shown = -1;
+  private userCamera = false;
+  private spinning = false;
+  private lastTime = performance.now();
+
+  constructor(host: HTMLElement, lesson: Lesson, player: Player, color: string) {
+    this.host = host;
+    this.lesson = lesson;
+    this.player = player;
+    this.canvas.className = 'fold-canvas';
+    this.canvas.setAttribute('aria-label', `Mô hình 3D: ${lesson.title}. Kéo để xoay.`);
+    host.append(this.canvas);
+    try {
+      this.engine = new Engine(this.canvas, true, { alpha: true, premultipliedAlpha: true, stencil: false });
+    } catch (error) {
+      this.canvas.remove();
+      throw error;
+    }
+    this.fitPixels();
+
+    const scene = (this.scene = new Scene(this.engine));
+    scene.clearColor = new Color4(0, 0, 0, 0);
+    this.camera = this.createCamera();
+    const hemi = new HemisphericLight('troi', new Vector3(0, 1, -0.2), scene);
+    hemi.intensity = 0.7;
+    hemi.groundColor = new Color3(0.9, 0.9, 0.95);
+    hemi.specular = Color3.Black();
+    this.sun = this.createSun();
+
+    this.paper = new Paper(lesson.model);
+    this.paperState = this.paper.stateAt(0);
+    const n = this.paper.vertexCount;
+    this.positions = new Float32Array(n * 3);
+    this.normals = new Float32Array(n * 3);
+    this.backNormals = new Float32Array(n * 3);
+    this.colors = new Float32Array(n * 4).fill(1);
+    this.rim = new Float32Array(n);
+    this.root = new TransformNode('giay', scene);
+    const { indices } = this.paper;
+    const reversed = indices.map((_, i) => indices[i % 3 === 0 ? i : i % 3 === 1 ? i + 1 : i - 1]);
+    const uvs = this.createUvs();
+    this.front = this.createSheet('matKeO', indices, uvs, Color3.White());
+    (this.front.material as StandardMaterial).diffuseTexture = this.createGridTexture();
+    this.back = this.createSheet('matMau', reversed, uvs, hex(color));
+    this.backMaterial = this.back.material as StandardMaterial;
+
+    this.ground = CreateGround('ban', { width: 200, height: 200 }, scene);
+    this.ground.position.y = -0.03;
+    this.ground.receiveShadows = true;
+    this.groundMaterial = new ShadowOnlyMaterial('bong', scene);
+    this.groundMaterial.activeLight = this.sun;
+    this.groundMaterial.alpha = SHADOW;
+    this.groundMaterial.backFaceCulling = true;
+    this.ground.material = this.groundMaterial;
+    const shadows = new ShadowGenerator(2048, this.sun);
+    shadows.usePercentageCloserFiltering = true;
+    shadows.bias = 0.0012;
+    shadows.normalBias = 0.012;
+    shadows.setDarkness(0.35);
+    shadows.addShadowCaster(this.front);
+    shadows.addShadowCaster(this.back);
+
+    this.createMarks();
+    this.arrowMaterial = this.flat('muiTen', '#ff9500');
+    for (const def of lesson.model.arrows) {
+      this.arrows.push(this.createArrow(def, 1));
+      if (def.mirror) this.arrows.push(this.createArrow(def, -1));
+    }
+    this.ruler = this.createRuler();
+    this.createPointLabels();
+    this.scenery = lesson.model.scenery?.create(scene);
+
+    this.canvas.addEventListener('pointerdown', this.takeCamera);
+    this.canvas.addEventListener('wheel', this.takeCamera, { passive: true });
+    this.resizeObserver = new ResizeObserver(() => {
+      this.fitPixels();
+      this.engine.resize();
+    });
+    this.resizeObserver.observe(host);
+    this.draw(0, true);
+    this.engine.runRenderLoop(this.loop);
+  }
+
+  setColor(color: string) {
+    this.backMaterial.diffuseColor = hex(color);
+  }
+
+  setSpinning(on: boolean) {
+    this.spinning = on;
+    this.unwind();
+  }
+
+  resetView() {
+    this.userCamera = false;
+    this.setSpinning(false);
+  }
+
+  /** Ảnh nhỏ của từng bước, chụp ngay từ mô hình nên bài mới không cần vẽ ảnh. */
+  async thumbnails(width = 176, height = 132): Promise<string[]> {
+    await this.scene.whenReadyAsync();
+    if (this.scene.isDisposed) return [];
+    return this.lesson.steps.map((s, i) =>
+      this.snapshot({
+        progress: i + (s.thumbAt ?? 0.98),
+        alpha: s.view.alpha,
+        beta: s.view.beta,
+        radius: s.view.radius * 1.12,
+        width,
+        height,
+      }),
+    );
+  }
+
+  /** Chụp mô hình trên nền trong suốt, trả về ảnh dạng data URL. */
+  snapshot(o: SnapshotOptions): string {
+    const cam = this.camera;
+    const saved = { target: cam.target.clone(), alpha: cam.alpha, beta: cam.beta, radius: cam.radius };
+    this.pose(o.progress);
+    this.ground.setEnabled(false);
+    cam.target.copyFrom(this.inScenery(o.progress) ? this.target : this.paperCentre());
+    cam.alpha = rad(o.alpha);
+    cam.beta = rad(o.beta);
+    const { width: W, height: H } = this.canvas;
+    const ratio = o.width / o.height;
+    const w = Math.min(W, H * ratio);
+    const h = w / ratio;
+    cam.radius = (o.radius * H) / h;
+    const limit = cam.upperRadiusLimit;
+    cam.upperRadiusLimit = null;
+    this.scene.render();
+    const out = document.createElement('canvas');
+    out.width = o.width;
+    out.height = o.height;
+    const g = out.getContext('2d')!;
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(this.canvas, (W - w) / 2, (H - h) / 2, w, h, 0, 0, o.width, o.height);
+
+    cam.upperRadiusLimit = limit;
+    cam.target.copyFrom(saved.target);
+    cam.alpha = saved.alpha;
+    cam.beta = saved.beta;
+    cam.radius = saved.radius;
+    this.shown = -1;
+    this.draw(0, false);
+    return out.toDataURL('image/webp', 0.9);
+  }
+
+  /** Tâm hộp bao của tờ giấy ở tư thế hiện tại. */
+  private paperCentre() {
+    const world = this.root.computeWorldMatrix(true);
+    const min = new Vector3(Infinity, Infinity, Infinity);
+    const max = min.negate();
+    for (let i = 0; i < this.positions.length; i += 3) {
+      const v = Vector3.TransformCoordinates(Vector3.FromArray(this.positions, i), world);
+      min.minimizeInPlace(v);
+      max.maximizeInPlace(v);
+    }
+    return Vector3.Center(min, max);
+  }
+
+  dispose() {
+    this.resizeObserver.disconnect();
+    this.engine.stopRenderLoop();
+    this.scene.dispose();
+    this.engine.dispose();
+    this.canvas.remove();
+    for (const l of this.labels) l.element.remove();
+  }
+
+  /* ---------- Vòng lặp ---------- */
+
+  private loop = () => {
+    const now = performance.now();
+    const dt = Math.min(0.05, (now - this.lastTime) / 1000);
+    this.lastTime = now;
+    this.player.tick(dt);
+    this.draw(dt, false);
+  };
+
+  private draw(dt: number, snap: boolean) {
+    const { progress } = this.player.getState();
+    if (progress !== this.shown) {
+      this.pose(progress);
+      this.shown = progress;
+    }
+    this.moveCamera(dt, snap);
+    this.scene.render();
+    this.placeLabels(progress);
+  }
+
+  private pose(p: number) {
+    const { model } = this.lesson;
+    const step = Math.min(this.lesson.steps.length - 1, Math.floor(p));
+    const u = p - step;
+    const s = (this.paperState = this.paper.stateAt(p));
+    const cy = (this.centreY = trackAt(model.centreY.track, p, model.centreY.start));
+    const { material } = this.paper;
+    const { positions, normals, backNormals, colors, rim } = this;
+
+    for (let j = 0; j < rim.length; j++) {
+      this.put(positions, j, material[2 * j], material[2 * j + 1], 0);
+      const c = 1 - 0.5 * Math.max(this.paper.shade, rim[j]);
+      colors[4 * j] = colors[4 * j + 1] = c;
+      colors[4 * j + 2] = c + (1 - c) * 0.25;
+    }
+    VertexData.ComputeNormals(positions, this.paper.indices, normals);
+    if (!this.normalSign) {
+      // Pháp tuyến mặt kẻ ô luôn hướng lên khi giấy nằm phẳng.
+      let sum = 0;
+      for (let j = 1; j < normals.length; j += 3) sum += normals[j];
+      this.normalSign = sum >= 0 ? 1 : -1;
+    }
+    for (let j = 0; j < normals.length; j++) {
+      normals[j] *= this.normalSign;
+      backNormals[j] = -normals[j];
+    }
+    for (const [mesh, normal] of [[this.front, normals], [this.back, backNormals]] as const) {
+      mesh.updateVerticesData('position', positions);
+      mesh.updateVerticesData('normal', normal);
+      mesh.updateVerticesData('color', colors);
+    }
+
+    for (const m of this.marks) {
+      const opacity = m.opacity(p);
+      m.mesh.setEnabled(opacity > 0.01);
+      if (opacity <= 0.01) continue;
+      m.material.alpha = opacity;
+      m.points.forEach((q, j) => this.put(m.buffer, j, q[0], q[1], q[2]));
+      m.mesh.updateVerticesData('position', m.buffer);
+    }
+    for (const a of this.arrows) {
+      const [t0, t1, t2, t3] = a.def.time ?? FOLD_ARROW_TIME;
+      const grow = a.def.step === step ? seg(u, t0, t1) : 0;
+      const opacity = grow * (1 - seg(u, t2, t3));
+      a.node.setEnabled(opacity > 0.01);
+      if (opacity <= 0.01) continue;
+      a.node.position.z = -cy;
+      this.growArrow(a, ease(grow));
+      this.arrowMaterial.alpha = clamp(opacity * 1.5);
+    }
+    if (this.ruler) {
+      const opacity = trackAt(model.ruler?.show, p);
+      this.ruler.node.setEnabled(opacity > 0.01);
+      this.ruler.material.alpha = opacity;
+      this.ruler.node.position.z = -cy;
+    }
+
+    const staged = this.inScenery(p);
+    this.scenery?.setEnabled(staged);
+    const m = staged ? this.scenery!.pose(u) : model.motion(step, u);
+    this.root.position.set(...m.position);
+    this.root.rotation.set(...m.rotation);
+    this.root.scaling.setAll(m.scale ?? 1);
+    this.target.set(...m.target);
+    this.zoom = m.zoom ?? 1;
+    this.ground.setEnabled(!staged);
+    // Trong cảnh có mặt đất thì không cho máy quay chui xuống dưới.
+    this.camera.upperBetaLimit = staged ? 1.5 : Math.PI - 0.02;
+    this.paperState = s;
+  }
+
+  private inScenery(p: number) {
+    return !!this.scenery && Math.floor(p) === this.lesson.model.scenery!.step;
+  }
+
+  /** Hệ trục Babylon là tay trái: giấy (x, y, z) đổi thành (x, z, y). */
+  private put(buffer: Float32Array, j: number, x: number, y: number, lift: number) {
+    const o = this.paper.deform(x, y, this.paperState, this.scratch, lift);
+    buffer[3 * j] = o[0];
+    buffer[3 * j + 1] = o[2];
+    buffer[3 * j + 2] = o[1] - this.centreY;
+  }
+  private readonly scratch: Vec3 = [0, 0, 0];
+
+  /* ---------- Máy quay ---------- */
+
+  private createCamera() {
+    const cam = new ArcRotateCamera('mayQuay', -Math.PI / 2, 0.6, 50, new Vector3(), this.scene);
+    cam.minZ = 4;
+    cam.maxZ = 900;
+    cam.fov = 0.46;
+    cam.lowerRadiusLimit = 20;
+    cam.upperRadiusLimit = 190;
+    cam.lowerBetaLimit = 0.02;
+    cam.upperBetaLimit = Math.PI - 0.02;
+    cam.wheelDeltaPercentage = 0.01;
+    cam.pinchDeltaPercentage = 0.005;
+    cam.panningSensibility = 0;
+    cam.angularSensibilityX = cam.angularSensibilityY = 420;
+    cam.inertia = 0.88;
+    cam.attachControl(true);
+    return cam;
+  }
+
+  private takeCamera = () => {
+    this.userCamera = true;
+  };
+
+  /** Bỏ các vòng xoay thừa để máy quay về góc mẫu theo đường ngắn nhất. */
+  private unwind() {
+    const turn = 2 * Math.PI;
+    const a = this.camera.alpha + Math.PI / 2;
+    this.camera.alpha = a - turn * Math.round(a / turn) - Math.PI / 2;
+  }
+
+  private moveCamera(dt: number, snap: boolean) {
+    const cam = this.camera;
+    const { view } = this.lesson.steps[this.player.getState().step];
+    const k = snap ? 1 : 1 - Math.exp(-dt * 2.6);
+    cam.target.copyFrom(Vector3.Lerp(cam.target, this.target, snap ? 1 : 1 - Math.exp(-dt * 5)));
+    if (!this.userCamera) {
+      const aspect = this.canvas.clientWidth / Math.max(1, this.canvas.clientHeight);
+      const radius = Math.min(185, view.radius * 1.42 * this.zoom * Math.max(1, (view.fit ?? 1) / aspect));
+      if (!this.spinning) cam.alpha = lerp(cam.alpha, rad(view.alpha), k);
+      cam.beta = lerp(cam.beta, rad(view.beta), k);
+      cam.radius = lerp(cam.radius, radius, k);
+    }
+    if (this.spinning) cam.alpha += dt * 0.6;
+  }
+
+  private fitPixels() {
+    this.engine.setHardwareScalingLevel(1 / Math.min(2, window.devicePixelRatio || 1));
+  }
+
+  /* ---------- Dựng các vật trong cảnh ---------- */
+
+  private createSun() {
+    const sun = new DirectionalLight('nang', new Vector3(0.5, -1, 0.42).normalize(), this.scene);
+    sun.position = new Vector3(-30, 60, -25);
+    sun.intensity = 0.4;
+    sun.specular = Color3.Black();
+    sun.autoUpdateExtends = false;
+    sun.autoCalcShadowZBounds = false;
+    sun.orthoLeft = sun.orthoBottom = -34;
+    sun.orthoRight = sun.orthoTop = 34;
+    sun.shadowMinZ = 10;
+    sun.shadowMaxZ = 130;
+    return sun;
+  }
+
+  private flat(name: string, color: string) {
+    const m = new StandardMaterial(name, this.scene);
+    m.disableLighting = true;
+    m.emissiveColor = hex(color);
+    m.backFaceCulling = false;
+    return m;
+  }
+
+  private createUvs() {
+    const { width, height } = this.lesson.model.sheet;
+    const { material } = this.paper;
+    const uvs = new Float32Array(material.length);
+    for (let i = 0; i < this.rim.length; i++) {
+      const x = material[2 * i];
+      const y = material[2 * i + 1];
+      uvs[2 * i] = x / width + 0.5;
+      uvs[2 * i + 1] = y / height;
+      this.rim[i] = Math.min(width / 2 - Math.abs(x), y, height - y) < 1e-6 ? 0.75 : 0;
+    }
+    return uvs;
+  }
+
+  private createSheet(name: string, indices: number[], uvs: Float32Array, color: Color3) {
+    const mesh = new Mesh(name, this.scene);
+    const data = new VertexData();
+    data.positions = this.positions;
+    data.indices = indices;
+    data.normals = this.normals;
+    data.uvs = uvs;
+    data.colors = this.colors;
+    data.applyToMesh(mesh, true);
+    const material = new StandardMaterial(name, this.scene);
+    material.diffuseColor = color;
+    material.specularColor = Color3.Black();
+    mesh.material = material;
+    mesh.parent = this.root;
+    mesh.hasVertexAlpha = false;
+    mesh.alwaysSelectAsActiveMesh = true;
+    mesh.receiveShadows = true;
+    return mesh;
+  }
+
+  private createGridTexture() {
+    const { width, height } = this.lesson.model.sheet;
+    const w = Math.round(width * 50);
+    const h = Math.round(height * 50);
+    const texture = new DynamicTexture('keO', { width: w, height: h }, this.scene, true);
+    const g = texture.getContext();
+    g.fillStyle = '#fffdf8';
+    g.fillRect(0, 0, w, h);
+    g.strokeStyle = '#b9cdec';
+    g.lineWidth = 2;
+    g.beginPath();
+    for (let x = 0; x <= w; x += 50) {
+      g.moveTo(x, 0);
+      g.lineTo(x, h);
+    }
+    for (let y = h; y >= 0; y -= 50) {
+      g.moveTo(0, y);
+      g.lineTo(w, y);
+    }
+    g.stroke();
+    texture.update();
+    texture.anisotropicFilteringLevel = 8;
+    return texture;
+  }
+
+  private createMarks() {
+    const { centre, folds } = this.lesson.model;
+    if (centre)
+      this.marks.push(
+        this.createMark('dauGiua', this.paper.centreCrease, 1, 0.045, '#8ea9d6', (p) => trackAt(centre.mark, p)),
+      );
+    folds.forEach((f, k) =>
+      this.marks.push(
+        this.createMark(`dau${k}`, this.paper.creases[k], 0.62, 0.075, '#1546a0', (p) => {
+          const u = p - f.step;
+          return u < 0 || u >= 1 ? 0 : seg(u, 0.02, 0.12) * (1 - seg(u, 0.55, 0.75));
+        }),
+      ),
+    );
+  }
+
+  /** Nét đứt chu kỳ 1 cm, phần có mực dài `ink`. */
+  private createMark(
+    name: string,
+    segments: CreaseSegment[],
+    ink: number,
+    width: number,
+    color: string,
+    opacity: CreaseMark['opacity'],
+  ): CreaseMark {
+    const points: Vec3[] = [];
+    const indices: number[] = [];
+    for (const { a, b, sa, sb } of segments) {
+      const min = Math.min(sa, sb);
+      const max = Math.max(sa, sb);
+      for (const side of [1, -1])
+        for (let n = Math.floor(min); n <= max; n++) {
+          const lo = Math.max(min, n);
+          const hi = Math.min(max, n + ink);
+          if (hi - lo < 1e-4) continue;
+          const at = (s: number) => {
+            const t = (s - sa) / (sb - sa);
+            return [lerp(a[0], b[0], t) * side, lerp(a[1], b[1], t)];
+          };
+          const [x0, y0] = at(lo);
+          const [x1, y1] = at(hi);
+          const l = Math.hypot(x1 - x0, y1 - y0) || 1;
+          const nx = (-(y1 - y0) * width) / l;
+          const ny = ((x1 - x0) * width) / l;
+          for (const lift of [0.004, -0.004]) {
+            const v = points.length;
+            for (const [x, y] of [
+              [x0 + nx, y0 + ny],
+              [x0 - nx, y0 - ny],
+              [x1 - nx, y1 - ny],
+              [x1 + nx, y1 + ny],
+            ])
+              points.push([side > 0 ? Math.max(0, x) : Math.min(-1e-9, x), y, lift]);
+            indices.push(v, v + 1, v + 2, v, v + 2, v + 3);
+          }
+        }
+    }
+    const mesh = new Mesh(name, this.scene);
+    const buffer = new Float32Array(points.length * 3);
+    const data = new VertexData();
+    data.positions = buffer;
+    data.indices = indices;
+    data.applyToMesh(mesh, true);
+    const material = this.flat(name, color);
+    mesh.material = material;
+    mesh.parent = this.root;
+    mesh.alwaysSelectAsActiveMesh = true;
+    return { mesh, material, points, buffer, opacity };
+  }
+
+  private createArrow(def: ArrowDef, side: 1 | -1): Arrow {
+    const path = Array.from({ length: 41 }, (_, i) => {
+      const t = i / 40;
+      return new Vector3(
+        lerp(def.from[0], def.to[0], t) * side,
+        0.5 + def.height * Math.sin(Math.PI * t),
+        lerp(def.from[1], def.to[1], t),
+      );
+    });
+    const node = new TransformNode('muiTen', this.scene);
+    node.parent = this.root;
+    const tube = CreateTube(
+      'than',
+      { path: path.slice(0, 37), radius: 0.17, tessellation: 10, cap: Mesh.CAP_ALL, updatable: true },
+      this.scene,
+    );
+    const tip = CreateCylinder(
+      'dau',
+      { height: 1.5, diameterTop: 0, diameterBottom: 1.15, tessellation: 20 },
+      this.scene,
+    );
+    tip.rotationQuaternion = new Quaternion();
+    for (const m of [tube, tip]) {
+      m.parent = node;
+      m.material = this.arrowMaterial;
+      m.alwaysSelectAsActiveMesh = true;
+    }
+    return { def, node, path, tube, tip, drawn: -1 };
+  }
+
+  /** Vẽ mũi tên dài dần ra, `t` là phần đã vẽ. */
+  private growArrow(a: Arrow, t: number) {
+    if (Math.abs(t - a.drawn) < 0.004) return;
+    a.drawn = t;
+    const last = a.path.length - 1;
+    const at = (v: number) => {
+      const f = clamp(v) * last;
+      const i = Math.min(last - 1, Math.floor(f));
+      return Vector3.Lerp(a.path[i], a.path[i + 1], f - i);
+    };
+    const end = Math.max(0.12, t);
+    const path = Array.from({ length: 37 }, (_, i) => at(((end - 0.05) * i) / 36));
+    CreateTube('than', { path, instance: a.tube });
+    const tip = at(end);
+    const direction = tip.subtract(at(end - 0.06)).normalize();
+    a.tip.position = tip.subtract(direction.scale(0.5));
+    Quaternion.FromUnitVectorsToRef(Vector3.Up(), direction, a.tip.rotationQuaternion!);
+  }
+
+  private createRuler() {
+    const def = this.lesson.model.ruler;
+    if (!def) return undefined;
+    const node = new TransformNode('thuoc', this.scene);
+    node.parent = this.root;
+    const material = this.flat('thuoc', '#ffffff');
+    const bar = (path: Vector3[]) => {
+      const m = CreateTube('vach', { path, radius: 0.07, tessellation: 8 }, this.scene);
+      m.material = material;
+      m.parent = node;
+    };
+    const parts = def.labels.length;
+    bar([new Vector3(def.x, 0.05, def.from), new Vector3(def.x, 0.05, def.to)]);
+    for (let i = 0; i <= parts; i++) {
+      const y = lerp(def.from, def.to, i / parts);
+      bar([new Vector3(def.x - 0.5, 0.05, y), new Vector3(def.x + 0.5, 0.05, y)]);
+    }
+    def.labels.forEach((text, i) =>
+      this.addLabel(text, 'fold-label fold-label--ruler', def.show, false, () => [
+        def.x - 0.7,
+        0.1,
+        lerp(def.from, def.to, (i + 0.5) / parts) - this.centreY,
+      ]),
+    );
+    return { node, material };
+  }
+
+  private createPointLabels() {
+    for (const { text, at, show } of this.lesson.model.points ?? [])
+      this.addLabel(text, 'fold-label fold-label--point', show, true, () => {
+        const o = this.paper.deform(at[0], at[1], this.paperState, this.scratch);
+        return [o[0], o[2] + 0.2, o[1] - this.centreY];
+      });
+  }
+
+  private addLabel(text: string, className: string, show: Track, topOnly: boolean, place: Label['place']) {
+    const element = document.createElement('div');
+    element.className = className;
+    element.textContent = text;
+    this.host.append(element);
+    this.labels.push({ element, show, place, topOnly });
+  }
+
+  private placeLabels(p: number) {
+    this.root.computeWorldMatrix(true);
+    const viewport = this.camera.viewport.toGlobal(this.canvas.clientWidth, this.canvas.clientHeight);
+    for (const l of this.labels) {
+      const opacity = l.topOnly && this.camera.beta > 1.55 ? 0 : trackAt(l.show, p);
+      l.element.style.opacity = String(opacity);
+      if (opacity < 0.02) continue;
+      const world = Vector3.TransformCoordinates(new Vector3(...l.place()), this.root.getWorldMatrix());
+      const s = Vector3.Project(world, Matrix.IdentityReadOnly, this.scene.getTransformMatrix(), viewport);
+      l.element.style.transform = `translate(${s.x}px, ${s.y}px)`;
+    }
+  }
+}
