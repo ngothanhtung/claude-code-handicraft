@@ -89,6 +89,19 @@
 .fold-label--ruler {
   margin: -9px 0 0 -40px;
 }
+/* Kích thước tờ giấy ở bước 1. */
+.fold-label--size {
+  width: 90px;
+}
+/* Cách thước theo pixel để màn hình nhỏ chữ không đè lên thước. */
+.fold-label--below {
+  margin: 8px 0 0 -45px;
+  text-align: center;
+}
+.fold-label--left {
+  margin: -11px 0 0 -102px;
+  text-align: right;
+}
 /* Ký hiệu thao tác: tâm hình tròn nằm đúng điểm cần làm. */
 .fold-sign {
   --sign: var(--ink);

@@ -58,11 +58,50 @@ export interface LayerFold {
   /** [hiện, tắt] nét đứt trong bước; bỏ trống thì không vẽ. */
   guide?: [number, number];
 }
+/** Lộn thuyền phẳng đáy, xem `evert.ts`. */
+export interface EvertDef {
+  /** Vị trí nếp giữa, cũng là mép trên của chồng giấy. */
+  top: number;
+  /** Nửa chiều dài mép trên, tính tới mũi thuyền. */
+  half: number;
+  /** Nửa chiều dài phần đáy phẳng. */
+  bottom: number;
+  wallHeight: number;
+  /** Nếp gấp phần giấy sẽ chạy vào lòng thuyền, ở chồng trước và chồng sau. */
+  ledge: [number, number];
+  /** Nếp tạo ra lớp thành thuyền, ở chồng trước và chồng sau. */
+  flap: [number, number];
+  /** Số độ đáy thuyền đã mở, 0 tới 90. */
+  spread: Track;
+  /** Số độ thành thuyền đã lộn qua, 0 tới khoảng 175. */
+  wall: Track;
+}
+/** Phần giấy thừa ở phía trên tờ giấy: gấp lại, mở ra, xé rời rồi để sang bên phải. */
+export interface TrimDef {
+  step: number;
+  /** Chiều dài phần giữ lại, tính từ mép dưới. */
+  keep: number;
+  angle: Track;
+  press: Track;
+  radius: number;
+  /** Số độ đã xoay quanh góc phải: tăng dần thì vết xé mở từ trái sang phải, 90 là dựng dọc. */
+  tear: Track;
+  /** 0 tới 1: dời xuống nằm cạnh tờ giấy. */
+  aside: Track;
+  /** 0 tới 1: dọn đi. */
+  gone: Track;
+  guide: [number, number];
+}
 export interface LayersDef {
   /** Góc xoay ban đầu của tờ giấy gốc và chỗ đặt tâm của nó. */
   turn: number;
   centre: Vec2;
+  /** Khoảng cách giữa hai lớp giấy, giảm đi khi gấp nhiều lớp. */
+  gap?: number;
+  /** Có thì `turn`, `centre` và mọi nếp trong `folds` chỉ tính trên phần giữ lại. */
+  trim?: TrimDef;
   folds: LayerFold[];
+  evert?: EvertDef;
   /** Mở phồng hình đã gấp: hai mặt tách nhau ở mép dưới, dính nhau ở mép trên `top` và hai cạnh bên. */
   open?: {
     amount: Track;
@@ -118,6 +157,23 @@ export interface SignDef {
   keepUntil?: number;
   /** Mép giấy của nếp `fold` (trong `folds`) nằm đè lên đường đang miết: vẽ nét đứt cả trên mép đó, từ `from` tới `to` dọc theo nếp. */
   over?: { fold: number; from: Vec2; to: Vec2 };
+  /** Miết dọc mép giấy, không theo nếp nào: đoạn thẳng trên tờ giấy gốc để vẽ nét đứt. */
+  trace?: { from: Vec2; to: Vec2 };
+  /** Không hiện biểu tượng, dùng khi hai tay miết hai bên cùng lúc. */
+  noIcon?: boolean;
+}
+
+/** Chậu nước đặt ở gốc toạ độ, trên mặt bàn. */
+export interface BasinDef {
+  show: Track;
+  radius: number;
+  height: number;
+  /** Độ cao mặt nước. */
+  water: number;
+  /** Đa giác bên trong thuyền, cao hơn mớn nước một chút, theo toạ độ hình đã gấp. */
+  waterline: Vec3[];
+  /** Các vòng sóng: thời điểm xuất hiện (bước + phần của bước) và chỗ xuất hiện. */
+  ripples: { at: number; x: number; z: number }[];
 }
 
 export interface Motion {
@@ -152,6 +208,7 @@ export interface ModelDef {
   motion: (step: number, u: number) => Motion;
   /** 0 là đang ở trên bàn, 1 là đang bay giữa mây. */
   sky?: Track;
+  basin?: BasinDef;
 }
 
 export interface StepDef {

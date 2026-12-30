@@ -22,6 +22,7 @@ import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { Scene } from '@babylonjs/core/scene';
 import { ShadowOnlyMaterial } from '@babylonjs/materials/shadowOnly/shadowOnlyMaterial';
 import { clamp, ease, lerp, line, rad, seg, trackAt } from './math';
+import { createBasin } from './basin';
 import { createPaper, type AnyPaper } from './create-paper';
 import type { CreaseSegment } from './cells';
 import type { Player } from './player';
@@ -32,6 +33,12 @@ import type { ArrowDef, Lesson, Line, SignDef, Track, Vec2, Vec3 } from './types
 const hex = (c: string) => Color3.FromHexString(c);
 const FOLD_ARROW_TIME = [0.05, 0.17, 0.58, 0.64] as const;
 const SHADOW = 0.34;
+
+/** Kích thước tờ giấy hiện ở cuối bước `step`, tắt khi sang bước sau. */
+const sizeShow = (step: number): Track => [
+  { step, from: 0.84, to: 0.94, value: 1 },
+  { step: step + 1, from: 0, to: 0.02, value: 0 },
+];
 
 interface CreaseMark {
   mesh: Mesh;
@@ -123,6 +130,7 @@ export class FoldViewer {
   private readonly ground: Mesh;
   private readonly groundMaterial: ShadowOnlyMaterial;
   private readonly clouds: TransformNode;
+  private readonly basin?: ReturnType<typeof createBasin>;
   private readonly cloudMaterial: StandardMaterial;
   private readonly arrowMaterial: StandardMaterial;
   private readonly marks: CreaseMark[] = [];
@@ -130,6 +138,7 @@ export class FoldViewer {
   private readonly labels: Label[] = [];
   private readonly signs: Sign[] = [];
   private readonly ruler?: { node: TransformNode; material: StandardMaterial };
+  private readonly sizes: { node: TransformNode; material: StandardMaterial; show: Track }[] = [];
   private readonly resizeObserver: ResizeObserver;
 
   private readonly positions: Float32Array;
@@ -210,9 +219,18 @@ export class FoldViewer {
     this.createSigns(lesson.model.signs ?? []);
     this.ruler = this.createRuler();
     this.createPointLabels();
+    const { sheet, layers } = lesson.model;
+    this.sizes.push(this.createSizes(sheet.height, sizeShow(0)));
+    // Xé xong phần thừa thì ghi lại kích thước mới.
+    if (layers?.trim) this.sizes.push(this.createSizes(layers.trim.keep, sizeShow(layers.trim.tear[0].step)));
     this.cloudMaterial = this.flat('may', '#ffffff');
     this.cloudMaterial.needDepthPrePass = true;
     this.clouds = this.createClouds();
+    const { basin, centreY } = lesson.model;
+    if (basin) {
+      this.basin = createBasin(scene, this.root, basin, trackAt(centreY.track, lesson.steps.length, centreY.start));
+      for (const m of this.basin.casters) shadows.addShadowCaster(m);
+    }
 
     this.canvas.addEventListener('pointerdown', this.takeCamera);
     this.canvas.addEventListener('wheel', this.takeCamera, { passive: true });
@@ -248,7 +266,8 @@ export class FoldViewer {
         progress: i + (s.thumbAt ?? 0.98),
         alpha: s.view.alpha,
         beta: s.view.beta,
-        radius: s.view.radius * 1.12,
+        // Hình dài thì lùi máy ra cho vừa khung 4:3.
+        radius: s.view.radius * 1.12 * Math.max(1, ((s.view.fit ?? 1) * height) / width),
         width,
         height,
       }),
@@ -342,9 +361,12 @@ export class FoldViewer {
     const { material } = this.paper;
     const { positions, normals, backNormals, colors, rim } = this;
 
+    const torn = trackAt(model.layers?.trim?.tear, p) > 0;
     for (let j = 0; j < rim.length; j++) {
       this.put(positions, j, material[2 * j], material[2 * j + 1], 0);
-      const c = 1 - 0.5 * Math.max(this.paper.shade, rim[j]);
+      // Số âm là mép mới, chỉ có sau khi xé phần giấy thừa.
+      const edge = rim[j] < 0 ? (torn ? -rim[j] : 0) : rim[j];
+      const c = 1 - 0.5 * Math.max(this.paper.shade, edge);
       colors[4 * j] = colors[4 * j + 1] = c;
       colors[4 * j + 2] = c + (1 - c) * 0.25;
     }
@@ -395,11 +417,18 @@ export class FoldViewer {
       this.ruler.node.position.z = -cy;
     }
 
+    for (const { node, material: ink, show } of this.sizes) {
+      const opacity = trackAt(show, p);
+      node.setEnabled(opacity > 0.01);
+      ink.alpha = opacity;
+    }
+
     const m = model.motion(step, u);
     this.root.position.set(...m.position);
     this.root.rotation.set(...m.rotation);
     if (m.onTable) this.root.position.y -= this.lowestPoint() - m.position[1];
     this.target.set(...m.target);
+    this.basin?.update(p);
     const sky = trackAt(model.sky, p);
     this.clouds.setEnabled(sky > 0.01);
     this.cloudMaterial.alpha = sky;
@@ -502,7 +531,9 @@ export class FoldViewer {
   }
 
   private createUvs() {
-    const { width, height } = this.lesson.model.sheet;
+    const { sheet, layers } = this.lesson.model;
+    const { width, height } = sheet;
+    const keep = layers?.trim?.keep;
     const { material } = this.paper;
     const uvs = new Float32Array(material.length);
     for (let i = 0; i < this.rim.length; i++) {
@@ -510,7 +541,7 @@ export class FoldViewer {
       const y = material[2 * i + 1];
       uvs[2 * i] = x / width + 0.5;
       uvs[2 * i + 1] = y / height;
-      this.rim[i] = Math.min(width / 2 - Math.abs(x), y, height - y) < 1e-6 ? 0.75 : 0;
+      this.rim[i] = Math.min(width / 2 - Math.abs(x), y, height - y) < 1e-6 ? 0.75 : keep && Math.abs(y - keep) < 0.01 ? -0.75 : 0;
     }
     return uvs;
   }
@@ -561,7 +592,7 @@ export class FoldViewer {
   }
 
   private createMarks() {
-    const { centre, folds, layers, body, signs = [] } = this.lesson.model;
+    const { sheet, centre, folds, layers, body, signs = [] } = this.lesson.model;
     const { creases, centreCrease } = this.paper;
     const bodyAt = (step: number) => body?.angle.some((k) => k.step === step);
     // Nếp đã miết để lại nét đứt tới hết bước đó, hoặc tới `keepUntil`.
@@ -582,24 +613,38 @@ export class FoldViewer {
           pressedAt(`mietGiua${i}`, centreCrease, line(0, 0, 1, 0), step + time[0], bodyAt(step) ? PRESSED_BODY : PRESSED_OPEN);
       });
     }
+    signs.forEach(({ step, time, trace, keepUntil }, i) => {
+      if (!trace) return;
+      const { from: a, to: b } = trace;
+      const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const until = keepUntil ?? step;
+      const stroke = { step, until, time, from: 0, to: length, through: false };
+      this.marks.push(
+        this.createMark(`mietCanh${i}`, [{ a, b, sa: 0, sb: length, up: 1 }], PRESSED_OPEN, (p) => (p < until + 1 ? 1 : 0), stroke),
+      );
+    });
+    // Nét đứt của một nếp sắp gấp, hiện rồi tắt trong bước của nó.
+    const guided = (step: number, [on, off]: [number, number]) => (p: number) =>
+      p < step || p >= step + 1 ? 0 : seg(p - step, on, on + 0.05) * (1 - seg(p - step, off, off + 0.08));
+    if (layers?.trim) {
+      const { step, keep, guide } = layers.trim;
+      const w = sheet.width / 2;
+      const segment: CreaseSegment = { a: [-w, keep + 0.1], b: [w, keep + 0.1], sa: 0, sb: 2 * w, up: 1 };
+      this.marks.push(this.createMark('dauThua', [segment], GUIDE, guided(step, guide)));
+    }
     signs.forEach(({ step, time, over }, i) => {
       if (!over) return;
-      const { line: fold } = folds[over.fold];
+      const { line: fold } = (layers?.folds ?? folds)[over.fold];
       const stroke = { step, until: step, time, from: alongLine(fold, over.from), to: alongLine(fold, over.to), through: false };
       this.marks.push(
         this.createMark(`mietMep${i}`, creases[over.fold], PRESSED_EDGE, (p) => (p < step + 1 ? 1 : 0), stroke),
       );
     });
-    layers?.folds.forEach(({ step, guide, kind, line: fold, press, back }, k) => {
-      if (guide) {
-        const [on, off] = guide;
-        this.marks.push(
-          this.createMark(`dau${k}`, creases[k], GUIDE, (p) =>
-            p < step || p >= step + 1 ? 0 : seg(p - step, on, on + 0.05) * (1 - seg(p - step, off, off + 0.08)),
-          ),
-        );
-      }
-      pressed(`miet${k}`, creases[k], fold, press, kind === 'mark', back);
+    layers?.folds.forEach(({ step, guide, kind, line: fold, press, back, angle }, k) => {
+      if (guide) this.marks.push(this.createMark(`dau${k}`, creases[k], GUIDE, guided(step, guide)));
+      // Nếp lấy dấu mà sang bước sau mới mở thì lúc miết vẫn là mép gập.
+      const open = kind === 'mark' && angle[angle.length - 1].step === step;
+      pressed(`miet${k}`, creases[k], fold, press, open, back);
     });
     folds.forEach((f, k) => {
       this.marks.push(
@@ -691,9 +736,11 @@ export class FoldViewer {
   private createSigns(defs: SignDef[]) {
     const material = this.flat('miet', PRESS_COLOR);
     for (const def of defs) {
-      const element = createSign(def.kind);
-      this.host.append(element);
-      this.signs.push({ def, element });
+      if (!def.noIcon) {
+        const element = createSign(def.kind);
+        this.host.append(element);
+        this.signs.push({ def, element });
+      }
       if (def.kind !== 'press' || !def.at || !def.to) continue;
       const [from, to] = def.time;
       this.addArrow({ ...def, from: def.at, to: def.to, height: 0, time: [from, to, to, to + 0.03] }, material, true);
@@ -807,6 +854,36 @@ export class FoldViewer {
       ]),
     );
     return { node, material };
+  }
+
+  /** Thước dọc theo hai cạnh tờ giấy, ghi số đo thật. */
+  private createSizes(height: number, show: Track) {
+    const { width } = this.lesson.model.sheet;
+    const node = new TransformNode('kichThuoc', this.scene);
+    node.parent = this.root;
+    const material = this.flat('kichThuoc', '#ffffff');
+    const flat = this.paper.stateAt(0);
+    const centreY = this.lesson.model.centreY.start;
+    const place = (x: number, y: number) => {
+      const o = this.paper.deform(x, y, flat, [0, 0, 0]);
+      return new Vector3(o[0], 0.05, o[1] - centreY);
+    };
+    const bar = (a: Vector3, b: Vector3) => {
+      const m = CreateTube('vach', { path: [a, b], radius: 0.07, tessellation: 8 }, this.scene);
+      m.material = material;
+      m.parent = node;
+    };
+    const text = (cm: number) => `${cm.toLocaleString('vi-VN')} cm`;
+    const [side, away] = [-width / 2 - 0.9, -0.9];
+    bar(place(-width / 2, away), place(width / 2, away));
+    bar(place(side, 0), place(side, height));
+    for (const x of [-width / 2, width / 2]) bar(place(x, away - 0.4), place(x, away + 0.4));
+    for (const y of [0, height]) bar(place(side - 0.4, y), place(side + 0.4, y));
+    const label = (cm: number, where: string, x: number, y: number) =>
+      this.addLabel(text(cm), `fold-label fold-label--size fold-label--${where}`, show, false, () => place(x, y).asArray() as Vec3);
+    label(width, 'below', 0, away);
+    label(height, 'left', side, height / 2);
+    return { node, material, show };
   }
 
   private createPointLabels() {

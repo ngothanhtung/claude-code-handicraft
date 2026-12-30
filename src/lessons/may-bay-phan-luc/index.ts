@@ -9,16 +9,16 @@ export const mayBayPhanLuc: Lesson = {
   summary: 'Gấp một chiếc máy bay mũi phẳng, cánh rộng, rồi mang ra sân phóng thật xa.',
   source: 'Theo cách gấp trong bài Thủ công lớp 2',
   cover,
-  materials: ['1 tờ giấy thủ công cỡ A4', 'mặt bàn phẳng'],
+  materials: ['1 tờ giấy thủ công cỡ A4 (dài 29,7\u00a0cm, rộng 21\u00a0cm)', 'mặt bàn phẳng'],
   model,
   steps: [
     {
       figure: 'Chuẩn bị',
       title: 'Đặt giấy lên bàn',
-      text: 'Lấy một tờ giấy thủ công cỡ A4. Đặt tờ giấy dọc trên bàn, mặt màu úp xuống, mặt kẻ ô ở trên.',
+      text: 'Lấy một tờ giấy thủ công cỡ A4, dài 29,7\u00a0cm, rộng 21\u00a0cm. Đặt tờ giấy dọc trên bàn, mặt màu úp xuống, mặt kẻ ô ở trên.',
       tip: 'Giấy càng phẳng thì máy bay bay càng thẳng.',
       seconds: 4.5,
-      view: { alpha: -90, beta: 38, radius: 54, fit: 0.86 },
+      view: { alpha: -90, beta: 38, radius: 54, fit: 1.35 },
     },
     {
       figure: 'Hình 1',

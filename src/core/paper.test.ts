@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { lessons } from '../lessons';
 import { measure } from '../lessons/mu-ca-lo/model';
+import { measure as boat } from '../lessons/thuyen-phang-day/model';
 import { line, reflect, trackAt } from './math';
 import { createPaper } from './create-paper';
 import { Paper } from './paper';
@@ -48,7 +49,9 @@ describe('Paper', () => {
         const [a, b, c] = [ix[i] * 2, ix[i + 1] * 2, ix[i + 2] * 2];
         area += Math.abs((m[b] - m[a]) * (m[c + 1] - m[a + 1]) - (m[c] - m[a]) * (m[b + 1] - m[a + 1])) / 2;
       }
-      expect(area).toBeCloseTo(model.sheet.width * model.sheet.height, 3);
+      // Đường sẽ xé có chừa một khe 0,001 cm.
+      const seam = model.layers?.trim ? model.sheet.width * 0.001 : 0;
+      expect(area + seam).toBeCloseTo(model.sheet.width * model.sheet.height, 3);
     }
   });
 });
@@ -116,19 +119,38 @@ describe('Máy bay phản lực', () => {
 describe('Mũ ca lô', () => {
   const { model, steps } = lessons.find((l) => l.id === 'mu-ca-lo')!;
   const paper = createPaper(model);
-  const { H, RIM, TOP, SLANT_END, source } = measure;
+  const { SIDE, LONG, H, RIM, TOP, SLANT_END, source } = measure;
   /** Vị trí ở cuối bước `step` (đếm từ 1) của điểm (x, y) trên hình vuông xoay chéo. */
   const after = (step: number, x: number, y: number) =>
     paper.deform(...source(x, y), paper.stateAt(step - 0.001), [0, 0, 0]);
 
-  it('bước 2: hai góc giấy trùng nhau', () => {
-    const [x, y] = after(2, 0, 2 * H);
+  it('phần 1: cạnh ngắn trùng cạnh dài, xé phần thừa còn hình vuông phẳng', () => {
+    const w = SIDE / 2;
+    const at = (p: number, x: number, y: number) => [...paper.deform(x, y, paper.stateAt(p), [0, 0, 0])];
+    const apart = (p: number, a: number[], b: number[]) => {
+      const [q, r] = [at(p, a[0], a[1]), at(p, b[0], b[1])];
+      return Math.hypot(q[0] - r[0], q[1] - r[1]);
+    };
+    expect(apart(1.999, [-w, 0], [w, SIDE])).toBeLessThan(0.15);
+    // Phần thừa gấp xuống nằm trên lớp giấy đã gấp chéo.
+    expect(apart(2.999, [w, LONG], [w, 2 * SIDE - LONG])).toBeLessThan(0.3);
+    expect(at(2.999, w - 1, LONG - 1)[2]).toBeGreaterThan(at(2.999, -w + 1, 1)[2]);
+    for (const [x, y] of [[-w, 0], [w, 0], [w, SIDE], [-w, SIDE]]) {
+      const [a, b] = [at(0, x, y), at(3.999, x, y)];
+      a.forEach((v, i) => expect(b[i]).toBeCloseTo(v, 3));
+    }
+    // Mảnh giấy xé ra nằm hẳn bên ngoài hình vuông.
+    expect(apart(3.999, [w, SIDE + 0.01], [w, 0])).toBeCloseTo(1.61, 1);
+  });
+
+  it('bước 5: hai góc giấy trùng nhau', () => {
+    const [x, y] = after(5, 0, 2 * H);
     expect(x).toBeCloseTo(0, 1);
     expect(y).toBeCloseTo(0, 0);
   });
 
-  it('bước 4 và 5: góc bên chạm đường dấu giữa, mép giấy nằm ngang', () => {
-    for (const [step, side] of [[4, 1], [5, -1]]) {
+  it('bước 7 và 8: góc bên chạm đường dấu giữa, mép giấy nằm ngang', () => {
+    for (const [step, side] of [[7, 1], [8, -1]]) {
       const corner = after(step, side * H, H);
       const edge = after(step, side * (RIM + 0.5), RIM + 0.5);
       expect(Math.abs(corner[0])).toBeLessThan(0.15);
@@ -137,13 +159,13 @@ describe('Mũ ca lô', () => {
     }
   });
 
-  it('bước 6: chỉ một lớp giấy được gấp lên', () => {
-    expect(Math.abs(after(6, 0, 0)[1] - 2 * RIM)).toBeLessThan(0.3);
-    expect(Math.abs(after(6, 0, 2 * H)[1])).toBeLessThan(0.3);
+  it('bước 9: chỉ một lớp giấy được gấp lên', () => {
+    expect(Math.abs(after(9, 0, 0)[1] - 2 * RIM)).toBeLessThan(0.3);
+    expect(Math.abs(after(9, 0, 2 * H)[1])).toBeLessThan(0.3);
   });
 
-  it('bước 8: không còn phần giấy nào thò ra ngoài mũ', () => {
-    const s = paper.stateAt(7.999);
+  it('bước 11: không còn phần giấy nào thò ra ngoài mũ', () => {
+    const s = paper.stateAt(10.999);
     for (let i = 0; i < paper.material.length; i += 2) {
       const [x, y] = paper.deform(paper.material[i], paper.material[i + 1], s, [0, 0, 0]);
       expect(y).toBeGreaterThan(RIM - 0.3);
@@ -162,6 +184,56 @@ describe('Mũ ca lô', () => {
         const now = [...paper.deform(x, y, paper.stateAt(p), [0, 0, 0])];
         expect(now.every(Number.isFinite)).toBe(true);
         expect(Math.hypot(...now.map((v, i) => v - last[i]))).toBeLessThan(1.6);
+        last = now;
+      }
+    }
+  });
+});
+
+describe('Thuyền phẳng đáy', () => {
+  const { model, steps } = lessons.find((l) => l.id === 'thuyen-phang-day')!;
+  const paper = createPaper(model);
+  const { HALF, TOP, BAND, LOW, MID, BOTTOM, HEIGHT } = boat;
+  const at = (p: number, x: number, y: number) => [...paper.deform(x, y, paper.stateAt(p), [0, 0, 0])];
+  const distance = (a: number[], b: number[]) => Math.hypot(...a.map((v, i) => v - b[i]));
+
+  it('bước 4: các nếp cách đều, bốn mép giấy trùng mép trên', () => {
+    for (const y of [0, TOP, HEIGHT]) expect(at(3.999, 0, y)[1]).toBeCloseTo(TOP, 0);
+    for (const y of [LOW, HEIGHT - LOW]) expect(at(3.999, 0, y)[1]).toBeCloseTo(LOW, 1);
+  });
+
+  it('bước 7: hai mặt thành hình thang, không còn góc nào thò ra', () => {
+    for (let i = 0; i < paper.material.length; i += 2) {
+      const [x, y] = at(6.999, paper.material[i], paper.material[i + 1]);
+      expect(Math.abs(x)).toBeLessThan(HALF - (TOP - y) * (Math.SQRT2 + 1) + 0.4);
+    }
+  });
+
+  it('lộn xong: đáy phẳng, thành đứng, mũi cao ngang mép thuyền', () => {
+    const end = steps.length - 0.001;
+    const rim = at(end, 0, 0);
+    // Thuyền đang úp trong hệ trục của giấy: đáy ở TOP, mép thuyền ở dưới.
+    for (const y of [TOP, MID, HEIGHT - MID]) expect(at(end, 0, y)[1]).toBeCloseTo(TOP, 1);
+    expect(rim[1]).toBeCloseTo(TOP - BAND / 2, 1);
+    expect(at(end, 0, HEIGHT)[2]).toBeCloseTo(-rim[2], 1);
+    expect(at(end, HALF, TOP)[1]).toBeCloseTo(rim[1], 1);
+  });
+
+  it('lộn xong giấy không bị kéo giãn', () => {
+    const end = steps.length - 0.001;
+    for (const y of [0, TOP, HEIGHT]) {
+      const length = distance(at(end, BOTTOM, y), at(end, HALF, y));
+      expect(Math.abs(length / (HALF - BOTTOM) - 1)).toBeLessThan(0.05);
+    }
+  });
+
+  it('không có toạ độ hỏng và giấy không bị giật giữa hai khung hình', () => {
+    for (const [x, y] of [[0, 0], [HALF, 0], [HALF, TOP], [0, TOP], [-HALF, HEIGHT], [BOTTOM, HEIGHT], [0, LOW]]) {
+      let last = at(0, x, y);
+      for (let p = 0.002; p < steps.length; p += 0.002) {
+        const now = at(p, x, y);
+        expect(now.every(Number.isFinite)).toBe(true);
+        expect(distance(now, last)).toBeLessThan(1.6);
         last = now;
       }
     }

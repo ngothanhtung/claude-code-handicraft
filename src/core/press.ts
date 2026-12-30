@@ -24,11 +24,14 @@ export function findPress(signs: SignDef[], line: Line, start: number): PressStr
   let gap = 1;
   for (const { kind, step, time, at, to, mirror, keepUntil } of signs) {
     if (kind !== 'press' || !at || !to) continue;
-    if (Math.max(Math.abs(signedDistance(line, at[0], at[1])), Math.abs(signedDistance(line, to[0], to[1]))) > 0.05) continue;
+    const on = (side: number) =>
+      Math.abs(signedDistance(line, at[0] * side, at[1])) < 0.05 && Math.abs(signedDistance(line, to[0] * side, to[1])) < 0.05;
+    const side = on(1) ? 1 : mirror && on(-1) ? -1 : 0;
+    if (!side) continue;
     const away = Math.abs(step + time[0] - start);
     if (Math.floor(start) !== step || away >= gap) continue;
     gap = away;
-    best = { step, until: keepUntil ?? step, time, from: alongLine(line, at), to: alongLine(line, to), through: !mirror && Math.abs(nx) < 1e-6 };
+    best = { step, until: keepUntil ?? step, time, from: alongLine(line, [at[0] * side, at[1]]), to: alongLine(line, [to[0] * side, to[1]]), through: !mirror && Math.abs(nx) < 1e-6 };
   }
   return best;
 }
