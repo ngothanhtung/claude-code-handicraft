@@ -14,6 +14,7 @@ import { Color3, Color4 } from '@babylonjs/core/Maths/math.color';
 import { Matrix, Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { CreateCylinder } from '@babylonjs/core/Meshes/Builders/cylinderBuilder';
 import { CreateGround } from '@babylonjs/core/Meshes/Builders/groundBuilder';
+import { CreateSphere } from '@babylonjs/core/Meshes/Builders/sphereBuilder';
 import { CreateTube } from '@babylonjs/core/Meshes/Builders/tubeBuilder';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
@@ -23,10 +24,11 @@ import { ShadowOnlyMaterial } from '@babylonjs/materials/shadowOnly/shadowOnlyMa
 import { clamp, ease, lerp, rad, seg, trackAt } from './math';
 import { type CreaseSegment, Paper, type PaperState } from './paper';
 import type { Player } from './player';
-import type { ArrowDef, Lesson, Scenery, Track, Vec3 } from './types';
+import { createSign } from './signs';
+import type { ArrowDef, Lesson, SignDef, Track, Vec2, Vec3 } from './types';
 
 const hex = (c: string) => Color3.FromHexString(c);
-const FOLD_ARROW_TIME = [0.08, 0.24, 0.5, 0.66] as const;
+const FOLD_ARROW_TIME = [0.05, 0.17, 0.58, 0.64] as const;
 const SHADOW = 0.34;
 
 interface CreaseMark {
@@ -37,13 +39,20 @@ interface CreaseMark {
   buffer: Float32Array;
   opacity: (p: number) => number;
 }
+/** Mũi tên tan sớm hơn mép giấy một chút (radian) để giấy không đè lên. */
+const ARROW_LEAD = 0.1;
+
 interface Arrow {
   def: ArrowDef;
+  side: 1 | -1;
   node: TransformNode;
   path: Vector3[];
+  length: number;
   tube: Mesh;
   tip: Mesh;
-  drawn: number;
+  material: StandardMaterial;
+  /** Đoạn đang vẽ, tính theo phần của `path`. */
+  drawn: [tail: number, head: number];
 }
 interface Label {
   element: HTMLElement;
@@ -51,6 +60,11 @@ interface Label {
   place: () => Vec3;
   /** Ẩn khi nhìn từ dưới lên. */
   topOnly: boolean;
+}
+
+interface Sign {
+  def: SignDef;
+  element: HTMLElement;
 }
 
 export interface SnapshotOptions {
@@ -78,11 +92,13 @@ export class FoldViewer {
   private readonly backMaterial: StandardMaterial;
   private readonly ground: Mesh;
   private readonly groundMaterial: ShadowOnlyMaterial;
-  private readonly scenery?: Scenery;
+  private readonly clouds: TransformNode;
+  private readonly cloudMaterial: StandardMaterial;
   private readonly arrowMaterial: StandardMaterial;
   private readonly marks: CreaseMark[] = [];
   private readonly arrows: Arrow[] = [];
   private readonly labels: Label[] = [];
+  private readonly signs: Sign[] = [];
   private readonly ruler?: { node: TransformNode; material: StandardMaterial };
   private readonly resizeObserver: ResizeObserver;
 
@@ -96,7 +112,6 @@ export class FoldViewer {
   private readonly target = new Vector3();
   private paperState: PaperState;
   private centreY = 0;
-  private zoom = 1;
   private shown = -1;
   private userCamera = false;
   private spinning = false;
@@ -161,13 +176,13 @@ export class FoldViewer {
 
     this.createMarks();
     this.arrowMaterial = this.flat('muiTen', '#ff9500');
-    for (const def of lesson.model.arrows) {
-      this.arrows.push(this.createArrow(def, 1));
-      if (def.mirror) this.arrows.push(this.createArrow(def, -1));
-    }
+    for (const def of lesson.model.arrows) this.addArrow(def, this.arrowMaterial);
+    this.createSigns(lesson.model.signs ?? []);
     this.ruler = this.createRuler();
     this.createPointLabels();
-    this.scenery = lesson.model.scenery?.create(scene);
+    this.cloudMaterial = this.flat('may', '#ffffff');
+    this.cloudMaterial.needDepthPrePass = true;
+    this.clouds = this.createClouds();
 
     this.canvas.addEventListener('pointerdown', this.takeCamera);
     this.canvas.addEventListener('wheel', this.takeCamera, { passive: true });
@@ -215,8 +230,9 @@ export class FoldViewer {
     const cam = this.camera;
     const saved = { target: cam.target.clone(), alpha: cam.alpha, beta: cam.beta, radius: cam.radius };
     this.pose(o.progress);
+    this.clouds.setEnabled(false);
     this.ground.setEnabled(false);
-    cam.target.copyFrom(this.inScenery(o.progress) ? this.target : this.paperCentre());
+    cam.target.copyFrom(this.paperCentre());
     cam.alpha = rad(o.alpha);
     cam.beta = rad(o.beta);
     const { width: W, height: H } = this.canvas;
@@ -263,7 +279,7 @@ export class FoldViewer {
     this.scene.dispose();
     this.engine.dispose();
     this.canvas.remove();
-    for (const l of this.labels) l.element.remove();
+    for (const l of [...this.labels, ...this.signs]) l.element.remove();
   }
 
   /* ---------- Vòng lặp ---------- */
@@ -330,12 +346,15 @@ export class FoldViewer {
     for (const a of this.arrows) {
       const [t0, t1, t2, t3] = a.def.time ?? FOLD_ARROW_TIME;
       const grow = a.def.step === step ? seg(u, t0, t1) : 0;
-      const opacity = grow * (1 - seg(u, t2, t3));
+      const tail = grow > 0 ? this.sweptPart(a) : 0;
+      // Giấy chạm tới đầu mũi tên thì đầu mũi tên cũng mờ đi.
+      const opacity = grow * (1 - seg(u, t2, t3)) * (1 - seg(tail, 1 - 2.4 / a.length, 1 - 0.6 / a.length));
       a.node.setEnabled(opacity > 0.01);
       if (opacity <= 0.01) continue;
       a.node.position.z = -cy;
-      this.growArrow(a, ease(grow));
-      this.arrowMaterial.alpha = clamp(opacity * 1.5);
+      a.node.rotation.z = a.def.follow?.withBody ? s.body : 0;
+      this.drawArrow(a, tail, ease(grow));
+      a.material.alpha = clamp(opacity * 1.5);
     }
     if (this.ruler) {
       const opacity = trackAt(model.ruler?.show, p);
@@ -344,22 +363,27 @@ export class FoldViewer {
       this.ruler.node.position.z = -cy;
     }
 
-    const staged = this.inScenery(p);
-    this.scenery?.setEnabled(staged);
-    const m = staged ? this.scenery!.pose(u) : model.motion(step, u);
+    const m = model.motion(step, u);
     this.root.position.set(...m.position);
     this.root.rotation.set(...m.rotation);
-    this.root.scaling.setAll(m.scale ?? 1);
+    if (m.onTable) this.root.position.y -= this.lowestPoint() - m.position[1];
     this.target.set(...m.target);
-    this.zoom = m.zoom ?? 1;
-    this.ground.setEnabled(!staged);
-    // Trong cảnh có mặt đất thì không cho máy quay chui xuống dưới.
-    this.camera.upperBetaLimit = staged ? 1.5 : Math.PI - 0.02;
+    const sky = trackAt(model.sky, p);
+    this.clouds.setEnabled(sky > 0.01);
+    this.cloudMaterial.alpha = sky;
+    this.groundMaterial.alpha = SHADOW * (1 - sky);
+    this.ground.setEnabled(sky < 0.99);
     this.paperState = s;
   }
 
-  private inScenery(p: number) {
-    return !!this.scenery && Math.floor(p) === this.lesson.model.scenery!.step;
+  /** Độ cao của đỉnh thấp nhất so với mặt bàn. */
+  private lowestPoint() {
+    const w = this.root.computeWorldMatrix(true).m;
+    const { positions: v } = this;
+    let low = Infinity;
+    for (let i = 0; i < v.length; i += 3)
+      low = Math.min(low, v[i] * w[1] + v[i + 1] * w[5] + v[i + 2] * w[9] + w[13]);
+    return low;
   }
 
   /** Hệ trục Babylon là tay trái: giấy (x, y, z) đổi thành (x, z, y). */
@@ -376,7 +400,7 @@ export class FoldViewer {
   private createCamera() {
     const cam = new ArcRotateCamera('mayQuay', -Math.PI / 2, 0.6, 50, new Vector3(), this.scene);
     cam.minZ = 4;
-    cam.maxZ = 900;
+    cam.maxZ = 420;
     cam.fov = 0.46;
     cam.lowerRadiusLimit = 20;
     cam.upperRadiusLimit = 190;
@@ -409,7 +433,7 @@ export class FoldViewer {
     cam.target.copyFrom(Vector3.Lerp(cam.target, this.target, snap ? 1 : 1 - Math.exp(-dt * 5)));
     if (!this.userCamera) {
       const aspect = this.canvas.clientWidth / Math.max(1, this.canvas.clientHeight);
-      const radius = Math.min(185, view.radius * 1.42 * this.zoom * Math.max(1, (view.fit ?? 1) / aspect));
+      const radius = Math.min(185, view.radius * 1.42 * Math.max(1, (view.fit ?? 1) / aspect));
       if (!this.spinning) cam.alpha = lerp(cam.alpha, rad(view.alpha), k);
       cam.beta = lerp(cam.beta, rad(view.beta), k);
       cam.radius = lerp(cam.radius, radius, k);
@@ -574,12 +598,29 @@ export class FoldViewer {
     return { mesh, material, points, buffer, opacity };
   }
 
-  private createArrow(def: ArrowDef, side: 1 | -1): Arrow {
+  private addArrow(def: ArrowDef, material: StandardMaterial) {
+    this.arrows.push(this.createArrow(def, 1, material));
+    if (def.mirror) this.arrows.push(this.createArrow(def, -1, material));
+  }
+
+  private createSigns(defs: SignDef[]) {
+    const material = this.flat('miet', '#0f7a37');
+    for (const def of defs) {
+      const element = createSign(def.kind);
+      this.host.append(element);
+      this.signs.push({ def, element });
+      if (def.kind !== 'press' || !def.at || !def.to) continue;
+      const [from, to] = def.time;
+      this.addArrow({ ...def, from: def.at, to: def.to, height: 0, time: [from, to, to + 0.04, to + 0.08] }, material);
+    }
+  }
+
+  private createArrow(def: ArrowDef, side: 1 | -1, material: StandardMaterial): Arrow {
     const path = Array.from({ length: 41 }, (_, i) => {
       const t = i / 40;
       return new Vector3(
         lerp(def.from[0], def.to[0], t) * side,
-        0.5 + def.height * Math.sin(Math.PI * t),
+        lerp(def.from[2] ?? 0.5, def.to[2] ?? 0.5, t) + def.height * Math.sin(Math.PI * t),
         lerp(def.from[1], def.to[1], t),
       );
     });
@@ -598,16 +639,47 @@ export class FoldViewer {
     tip.rotationQuaternion = new Quaternion();
     for (const m of [tube, tip]) {
       m.parent = node;
-      m.material = this.arrowMaterial;
+      m.material = material;
       m.alwaysSelectAsActiveMesh = true;
     }
-    return { def, node, path, tube, tip, drawn: -1 };
+    const length = path.reduce((sum, q, i) => (i ? sum + Vector3.Distance(q, path[i - 1]) : 0), 0);
+    return { def, side, node, path, length, tube, tip, material, drawn: [-1, -1] };
   }
 
-  /** Vẽ mũi tên dài dần ra, `t` là phần đã vẽ. */
-  private growArrow(a: Arrow, t: number) {
-    if (Math.abs(t - a.drawn) < 0.004) return;
-    a.drawn = t;
+  /** Phần mũi tên mà tờ giấy đã quét qua, đo bằng góc quay quanh nếp gấp. */
+  private sweptPart({ def, side, path }: Arrow) {
+    if (!def.follow) return 0;
+    const { grip, hinge, withBody } = def.follow;
+    const tilt = withBody ? this.paperState.body : 0;
+    const [cos, sin] = [Math.cos(tilt), Math.sin(tilt)];
+    const place = ([x, y]: Vec2) => {
+      const o = this.paper.deform(x * side, y, this.paperState, this.scratch);
+      return new Vector3(o[0] * cos + o[2] * sin, o[2] * cos - o[0] * sin, o[1]);
+    };
+    const centre = place(hinge);
+    // Mặt phẳng quay: `along` hướng về gốc mũi tên, `up` về phía vòng cung.
+    const along = path[0].subtract(centre).normalize();
+    const middle = path[path.length >> 1].subtract(centre);
+    const up = middle.subtract(along.scale(Vector3.Dot(middle, along))).normalize();
+    const angleOf = (q: Vector3) => {
+      const v = q.subtract(centre);
+      const angle = Math.atan2(Vector3.Dot(v, up), Vector3.Dot(v, along));
+      return angle < -Math.PI / 2 ? angle + 2 * Math.PI : angle;
+    };
+    const paper = angleOf(place(grip)) + ARROW_LEAD;
+    let before = 0;
+    for (let i = 1; i < path.length; i++) {
+      const angle = angleOf(path[i]);
+      if (angle > paper) return (i - 1 + clamp((paper - before) / (angle - before))) / (path.length - 1);
+      before = angle;
+    }
+    return 1;
+  }
+
+  /** Vẽ đoạn mũi tên từ `tail` tới `t`. */
+  private drawArrow(a: Arrow, tail: number, t: number) {
+    if (Math.abs(t - a.drawn[1]) < 0.004 && Math.abs(tail - a.drawn[0]) < 0.004) return;
+    a.drawn = [tail, t];
     const last = a.path.length - 1;
     const at = (v: number) => {
       const f = clamp(v) * last;
@@ -615,8 +687,10 @@ export class FoldViewer {
       return Vector3.Lerp(a.path[i], a.path[i + 1], f - i);
     };
     const end = Math.max(0.12, t);
-    const path = Array.from({ length: 37 }, (_, i) => at(((end - 0.05) * i) / 36));
+    const start = Math.min(tail, end - 0.06);
+    const path = Array.from({ length: 37 }, (_, i) => at(lerp(start, end - 0.05, i / 36)));
     CreateTube('than', { path, instance: a.tube });
+    a.tube.setEnabled(tail < end - 0.06);
     const tip = at(end);
     const direction = tip.subtract(at(end - 0.06)).normalize();
     a.tip.position = tip.subtract(direction.scale(0.5));
@@ -666,16 +740,69 @@ export class FoldViewer {
     this.labels.push({ element, show, place, topOnly });
   }
 
+  /** Vị trí ký hiệu trong hệ trục của tờ giấy. */
+  private signPoint({ grip, at, to }: SignDef, t: number): Vec3 {
+    if (grip) {
+      const o = this.paper.deform(grip[0], grip[1], this.paperState, this.scratch);
+      return [o[0], o[2], o[1] - this.centreY];
+    }
+    const [a, b] = [at!, to ?? at!];
+    return [lerp(a[0], b[0], t), lerp(a[2], b[2], t), lerp(a[1], b[1], t) - this.centreY];
+  }
+
   private placeLabels(p: number) {
     this.root.computeWorldMatrix(true);
     const viewport = this.camera.viewport.toGlobal(this.canvas.clientWidth, this.canvas.clientHeight);
+    const project = (p: Vec3) =>
+      Vector3.Project(
+        Vector3.TransformCoordinates(new Vector3(...p), this.root.getWorldMatrix()),
+        Matrix.IdentityReadOnly,
+        this.scene.getTransformMatrix(),
+        viewport,
+      );
+    const u = p - this.player.getState().step;
+    for (const { def, element } of this.signs) {
+      const [from, to] = def.time;
+      const here = def.step === p - u;
+      const opacity = here ? Math.min(from <= 0 ? 1 : seg(u, from - 0.03, from), 1 - seg(u, to, to + 0.04)) : 0;
+      element.style.opacity = String(opacity);
+      if (opacity < 0.02) continue;
+      const s = project(this.signPoint(def, ease(seg(u, from, to))));
+      element.style.transform = `translate(${s.x}px, ${s.y}px)`;
+    }
     for (const l of this.labels) {
       const opacity = l.topOnly && this.camera.beta > 1.55 ? 0 : trackAt(l.show, p);
       l.element.style.opacity = String(opacity);
       if (opacity < 0.02) continue;
-      const world = Vector3.TransformCoordinates(new Vector3(...l.place()), this.root.getWorldMatrix());
-      const s = Vector3.Project(world, Matrix.IdentityReadOnly, this.scene.getTransformMatrix(), viewport);
+      const s = project(l.place());
       l.element.style.transform = `translate(${s.x}px, ${s.y}px)`;
     }
+  }
+
+  private createClouds() {
+    const root = new TransformNode('may', this.scene);
+    const places = [
+      [-34, 4, 30, 1.5],
+      [30, -10, 34, 1.9],
+      [38, 14, 6, 1.1],
+      [-40, -14, -6, 1.4],
+      [2, 20, 46, 1.2],
+      [-14, -20, 30, 1.3],
+    ];
+    const puffs = [
+      [0, 0, 3],
+      [3.4, -0.5, 2.3],
+      [-3.5, -0.6, 2.1],
+      [1.4, 1.4, 2.2],
+    ];
+    for (const [x, y, z, s] of places)
+      for (const [a, b, r] of puffs) {
+        const m = CreateSphere('cum', { diameter: 2 * r * s, segments: 16 }, this.scene);
+        m.position.set(x + a * s, y + b * s, z);
+        m.scaling.y = 0.72;
+        m.material = this.cloudMaterial;
+        m.parent = root;
+      }
+    return root;
   }
 }

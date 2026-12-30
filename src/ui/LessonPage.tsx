@@ -4,6 +4,7 @@ import { Player } from '../core/player';
 import type { Lesson } from '../core/types';
 import type { FoldViewer } from '../core/viewer';
 import { findLesson } from '../lessons';
+import { PAPER_COLORS } from './colors';
 import { Controls, PlayButtons } from './Controls';
 import { FoldStage, ViewButtons } from './FoldStage';
 import { Icon } from './Icon';
@@ -28,6 +29,7 @@ export default function LessonPage() {
 function LessonView({ lesson }: { lesson: Lesson }) {
   const player = useMemo(() => new Player(lesson.steps.map((s) => s.seconds)), [lesson]);
   const [viewer, setViewer] = useState<FoldViewer | null>(null);
+  const [color, setColor] = useState(PAPER_COLORS[0].value);
   const [thumbnails, setThumbnails] = useState<string[]>([]);
 
   useEffect(() => {
@@ -74,11 +76,12 @@ function LessonView({ lesson }: { lesson: Lesson }) {
       <FoldStage
         lesson={lesson}
         player={player}
+        color={color}
         viewer={viewer}
         onViewer={setViewer}
         onThumbnails={setThumbnails}
       />
-      <StepPanel lesson={lesson} player={player} />
+      <StepPanel lesson={lesson} player={player} color={color} onColor={setColor} />
       <Controls lesson={lesson} player={player} thumbnails={thumbnails} />
     </div>
   );

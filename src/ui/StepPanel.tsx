@@ -1,10 +1,18 @@
 import { Link } from 'react-router';
 import type { Player } from '../core/player';
 import type { Lesson } from '../core/types';
+import { PAPER_COLORS } from './colors';
 import { Icon } from './Icon';
 import { usePlayer } from './usePlayer';
 
-export function StepPanel({ lesson, player }: { lesson: Lesson; player: Player }) {
+interface Props {
+  lesson: Lesson;
+  player: Player;
+  color: string;
+  onColor: (color: string) => void;
+}
+
+export function StepPanel({ lesson, player, color, onColor }: Props) {
   const index = usePlayer(player, (s) => s.step);
   const finished = usePlayer(player, (s) => s.finished);
   const step = lesson.steps[index];
@@ -33,6 +41,16 @@ export function StepPanel({ lesson, player }: { lesson: Lesson; player: Player }
             {step.figure.startsWith('Hình') && <span> ({step.figure.toLowerCase()} trong sách)</span>}
           </p>
           <h2>{step.title}</h2>
+          {index === 0 && (
+            <PaperPicker
+              color={color}
+              onPick={(value) => {
+                onColor(value);
+                // Cuối bước 1 mặt màu đã úp xuống, xem lại từ đầu bước để thấy màu vừa chọn.
+                player.replayStep();
+              }}
+            />
+          )}
           <p>{step.text}</p>
           <p className="panel-tip">
             <strong>Mẹo nhỏ:</strong> {step.tip}
@@ -40,6 +58,25 @@ export function StepPanel({ lesson, player }: { lesson: Lesson; player: Player }
         </>
       )}
     </section>
+  );
+}
+
+function PaperPicker({ color, onPick }: { color: string; onPick: (color: string) => void }) {
+  return (
+    <div className="papers" role="group" aria-labelledby="papers-title">
+      <p id="papers-title">Em chọn giấy màu gì?</p>
+      {PAPER_COLORS.map((c) => (
+        <button
+          key={c.value}
+          className="paper-swatch"
+          style={{ background: c.value }}
+          aria-label={`Giấy màu ${c.name.toLowerCase()}`}
+          aria-pressed={c.value === color}
+          title={c.name}
+          onClick={() => onPick(c.value)}
+        />
+      ))}
+    </div>
   );
 }
 

@@ -30,8 +30,8 @@ src/
     types.ts     Kiểu dữ liệu của một bài
     paper.ts     Cắt và uốn tờ giấy theo nếp gấp
     viewer.ts    Cảnh Babylon.js: giấy, mũi tên, máy quay
+    signs.ts     Ký hiệu thao tác: Miết, Lật
     player.ts    Bộ phát từng bước
-  scenery/   Cảnh dựng quanh mô hình: đồng quê, hai bạn nhỏ, lúc phóng máy bay
   lessons/   Dữ liệu từng bài, mỗi bài một thư mục
   ui/        Giao diện React
 ```
@@ -42,12 +42,12 @@ src/
 
 1. Tạo `src/lessons/<ten-bai>/`, lấy thư mục `may-bay-phan-luc` làm mẫu.
 2. `index.ts`: tên bài, lớp, lời từng bước, góc nhìn, thời gian.
-3. `model.ts`: khổ giấy, các nếp gấp theo thứ tự, mũi tên và chuyển động. Mỗi nếp là một đường thẳng `line(x, y, nx, ny)`: đi qua điểm `(x, y)`, còn `(nx, ny)` chỉ về phía được gấp lên. Góc gấp 180 là gập sát.
+3. `model.ts`: khổ giấy, các nếp gấp theo thứ tự, mũi tên, chuyển động và ký hiệu thao tác (`signs`). Mỗi nếp là một đường thẳng `line(x, y, nx, ny)`: đi qua điểm `(x, y)`, còn `(nx, ny)` chỉ về phía được gấp lên. Góc gấp 180 là gập sát.
 4. Thêm bài vào danh sách trong `src/lessons/index.ts`.
 5. Ảnh nhỏ của từng bước được chụp tự động. Ảnh bìa `cover.webp` thì chạy `npm run dev`, mở bài, rồi gõ trong Console:
 
    ```js
-   copy(viewer.snapshot({ progress: 7.98, alpha: -35, beta: 62, radius: 40, width: 960, height: 640 }))
+   copy(viewer.snapshot({ progress: 8.12, alpha: -35, beta: 62, radius: 40, width: 960, height: 640 }))
    ```
 
    Dán vào thanh địa chỉ và lưu ảnh lại.

@@ -5,6 +5,7 @@
   grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) clamp(320px, 29vw, 420px);
   gap: 16px 20px;
   padding: 16px 24px 20px;
+  overflow-x: clip;
 }
 .lesson-head {
   grid-column: 1 / -1;
@@ -14,7 +15,8 @@
   gap: 12px 18px;
 }
 .lesson-head h1 {
-  font-size: 30px;
+  font: 700 24px/1.25 var(--font-book);
+  letter-spacing: 0;
 }
 .lesson-head p {
   font-size: 15px;
@@ -24,11 +26,16 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 8px;
   margin-left: auto;
 }
+.lesson-tools .btn {
+  padding-inline: 16px;
+  font-size: 18px;
+}
 .lesson-tools .btn--small {
-  padding-inline: 13px;
+  padding-inline: 10px;
+  font-size: 16px;
 }
 .view-buttons {
   display: flex;
@@ -68,7 +75,7 @@
   top: 0;
   pointer-events: none;
   opacity: 0;
-  font: 700 18px/1 var(--display);
+  font: 700 18px/1 var(--font);
 }
 .fold-label--point {
   display: grid;
@@ -82,23 +89,40 @@
 .fold-label--ruler {
   margin: -9px 0 0 -40px;
 }
-.papers {
-  position: absolute;
-  left: 18px;
-  bottom: 18px;
-  display: flex;
-  gap: 8px;
+/* Ký hiệu thao tác: tâm hình tròn nằm đúng điểm cần làm. */
+.fold-sign {
+  --sign: var(--ink);
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  width: 80px;
+  margin: -19px 0 0 -40px;
 }
-.paper-swatch {
-  width: 46px;
-  height: 46px;
+.fold-sign svg {
+  box-sizing: border-box;
+  width: 38px;
+  height: 38px;
+  padding: 6px;
   border: 3px solid #fff;
-  border-radius: 8px;
-  transition: transform 0.15s;
+  border-radius: 50%;
+  background: var(--sign);
+  fill: #fff;
 }
-.paper-swatch[aria-pressed='true'] {
-  transform: translateY(-8px) rotate(-6deg);
-  border-color: var(--ink);
+.fold-sign span {
+  padding: 3px 9px;
+  border-radius: 10px;
+  background: #fff;
+  color: var(--sign);
+  font-size: 17px;
+}
+.fold-sign--press {
+  --sign: #0f7a37;
+}
+.fold-sign--press svg {
+  width: 44px;
+  height: 44px;
+  margin-top: -3px;
+  padding: 5px;
 }
 .stage-fail {
   position: absolute;
@@ -107,7 +131,7 @@
   place-content: center;
   padding: 32px;
   text-align: center;
-  font: 700 22px/1.4 var(--display);
+  font: 700 22px/1.4 var(--font);
 }
 
 /* Lời hướng dẫn */
@@ -132,11 +156,32 @@
 }
 .panel-figure {
   color: var(--pink-deep);
-  font: 700 22px/1.2 var(--display);
+  font: 700 22px/1.2 var(--font);
 }
 .panel-figure span {
   color: var(--ink-soft);
-  font: 500 16px/1.2 'Be Vietnam Pro', system-ui, sans-serif;
+  font: 500 16px/1.2 var(--font);
+}
+.papers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 8px;
+  margin-bottom: 6px;
+}
+.papers p {
+  width: 100%;
+  font: 700 20px/1.2 var(--font);
+}
+.paper-swatch {
+  width: 46px;
+  height: 46px;
+  border: 0;
+  border-radius: 8px;
+  transition: transform 0.15s;
+}
+.paper-swatch[aria-pressed='true'] {
+  border: 4px solid var(--ink);
+  transform: rotate(-6deg);
 }
 .panel-tip {
   padding: 14px 18px;
@@ -294,7 +339,7 @@
   height: 24px;
   border-radius: 50%;
   background: #fff;
-  font: 700 16px/25px var(--display);
+  font: 700 16px/25px var(--font);
 }
 .steps [aria-current] span {
   background: var(--ink);
@@ -358,15 +403,6 @@
   }
   .view-buttons {
     gap: 8px;
-  }
-  .papers {
-    left: 10px;
-    bottom: 10px;
-    gap: 6px;
-  }
-  .paper-swatch {
-    width: 44px;
-    height: 44px;
   }
   .panel {
     padding: 20px;

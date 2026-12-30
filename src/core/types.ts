@@ -1,5 +1,4 @@
 /** Kiểu dữ liệu của một bài gấp. Mọi độ dài tính bằng cm, mọi góc tính bằng độ. */
-import type { Scene } from '@babylonjs/core/scene';
 
 export type Vec2 = [x: number, y: number];
 export type Vec3 = [x: number, y: number, z: number];
@@ -40,14 +39,42 @@ export interface FoldDef {
 
 export interface ArrowDef {
   step: number;
-  from: Vec2;
-  to: Vec2;
+  /** Toạ độ trên hình đang gấp, số thứ ba là độ cao khỏi mặt giấy (mặc định 0,5). */
+  from: Vec2 | Vec3;
+  to: Vec2 | Vec3;
   /** Độ cao vòng cung của mũi tên. */
   height: number;
   /** Vẽ thêm một mũi tên đối xứng qua đường giữa. */
   mirror?: boolean;
   /** [bắt đầu hiện, vẽ xong, bắt đầu mờ, biến mất] trong bước. */
   time?: [number, number, number, number];
+  /** Giấy gấp tới đâu, phần mũi tên phía sau biến mất tới đó. */
+  follow?: {
+    /** Điểm trên tờ giấy gốc, đi dọc theo mũi tên. */
+    grip: Vec2;
+    /** Điểm trên tờ giấy gốc, nằm ở nếp gấp mà `grip` quay quanh. */
+    hinge: Vec2;
+    /** Mũi tên nằm yên so với nửa thân bên trái khi gấp đôi thân. */
+    withBody?: boolean;
+  };
+}
+
+/** Miết nếp, lật mặt giấy. Cầm và gấp về đâu thì đã có mũi tên. */
+export type SignKind = 'press' | 'flip';
+
+/** Ký hiệu thao tác, hiện từ `time[0]` tới `time[1]` trong bước. */
+export interface SignDef {
+  step: number;
+  kind: SignKind;
+  time: [number, number];
+  /** Bám theo điểm này của tờ giấy gốc khi giấy chuyển động. */
+  grip?: Vec2;
+  /** Hoặc đặt ở toạ độ trên hình đang gấp, số thứ ba là độ cao. */
+  at?: Vec3;
+  /** Trượt dần từ `at` tới đây; với `press` thì vẽ thêm mũi tên dọc đường miết. */
+  to?: Vec3;
+  /** Vẽ thêm đường miết đối xứng qua đường giữa; ký hiệu vẫn chỉ có một. */
+  mirror?: boolean;
 }
 
 export interface Motion {
@@ -55,17 +82,8 @@ export interface Motion {
   rotation: Vec3;
   /** Điểm máy quay nhìn vào. */
   target: Vec3;
-  /** Cỡ của mô hình, mặc định 1. */
-  scale?: number;
-  /** Lùi máy quay ra xa hơn góc nhìn mẫu, mặc định 1. */
-  zoom?: number;
-}
-
-/** Cảnh dựng quanh mô hình trong một bước, ví dụ chỗ phóng máy bay. */
-export interface Scenery {
-  setEnabled(on: boolean): void;
-  /** Đặt cảnh ở thời điểm `u` của bước (0 tới 1) và cho biết mô hình đang ở đâu. */
-  pose(u: number): Motion;
+  /** Đặt điểm thấp nhất của mô hình chạm mặt bàn; `position` y là khoảng nhấc thêm. */
+  onTable?: boolean;
 }
 
 /** Mô hình đối xứng qua đường dấu giữa x = 0. Mép dưới tờ giấy nằm ở y = 0. */
@@ -78,14 +96,15 @@ export interface ModelDef {
   /** Bẻ thân theo đường giữa; `wingFold` là vị trí của nếp tạo cánh trong `folds`. */
   body?: { angle: Track; wingFold: number };
   arrows: ArrowDef[];
+  signs?: SignDef[];
   /** Tâm hình theo chiều dọc, đổi dần khi tờ giấy ngắn lại. */
   centreY: { start: number; track: Track };
   ruler?: { x: number; from: number; to: number; labels: string[]; show: Track };
   points?: { text: string; at: Vec2; show: Track }[];
   /** Chuyển động của cả tờ giấy. */
   motion: (step: number, u: number) => Motion;
-  /** Bước có cảnh riêng: cảnh quyết định chuyển động thay cho `motion`. */
-  scenery?: { step: number; create: (scene: Scene) => Scenery };
+  /** 0 là đang ở trên bàn, 1 là đang bay giữa mây. */
+  sky?: Track;
 }
 
 export interface StepDef {

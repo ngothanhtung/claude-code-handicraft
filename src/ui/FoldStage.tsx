@@ -2,26 +2,27 @@ import { useEffect, useRef, useState } from 'react';
 import type { Player } from '../core/player';
 import type { Lesson } from '../core/types';
 import { FoldViewer } from '../core/viewer';
-import { PAPER_COLORS } from './colors';
 
 interface Props {
   lesson: Lesson;
   player: Player;
+  /** Màu giấy đang chọn. */
+  color: string;
   viewer: FoldViewer | null;
   onViewer: (viewer: FoldViewer | null) => void;
   onThumbnails: (images: string[]) => void;
 }
 
 /** Cầu nối giữa React và lõi 3D: gắn FoldViewer vào một thẻ div. */
-export function FoldStage({ lesson, player, viewer, onViewer, onThumbnails }: Props) {
+export function FoldStage({ lesson, player, color, viewer, onViewer, onThumbnails }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(false);
-  const [color, setColor] = useState(PAPER_COLORS[0].value);
+  const firstColor = useRef(color);
 
   useEffect(() => {
     let created: FoldViewer;
     try {
-      created = new FoldViewer(host.current!, lesson, player, PAPER_COLORS[0].value);
+      created = new FoldViewer(host.current!, lesson, player, firstColor.current);
     } catch (error) {
       console.error(error);
       setFailed(true);
@@ -49,24 +50,10 @@ export function FoldStage({ lesson, player, viewer, onViewer, onThumbnails }: Pr
   return (
     <section className="stage" aria-label="Mô hình gấp giấy">
       <div ref={host} className="stage-host" />
-      {failed ? (
+      {failed && (
         <p className="stage-fail">
           Máy này chưa vẽ được hình 3D. Em nhờ thầy cô hoặc bố mẹ mở bằng Chrome, Edge hay Firefox bản mới nhé.
         </p>
-      ) : (
-        <div className="papers" role="group" aria-label="Màu giấy">
-          {PAPER_COLORS.map((c) => (
-            <button
-              key={c.value}
-              className="paper-swatch"
-              style={{ background: c.value }}
-              aria-label={`Giấy màu ${c.name.toLowerCase()}`}
-              aria-pressed={c.value === color}
-              title={c.name}
-              onClick={() => setColor(c.value)}
-            />
-          ))}
-        </div>
       )}
     </section>
   );
