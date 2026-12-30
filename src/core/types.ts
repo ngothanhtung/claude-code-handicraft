@@ -37,6 +37,45 @@ export interface FoldDef {
   onlyAbove?: number;
 }
 
+/** Một thao tác trên các lớp giấy, xem `layers.ts`. */
+export interface LayerFold {
+  step: number;
+  /** `fold`: gấp hẳn. `mark`: gấp lấy dấu rồi mở ra. `lift`: nhấc lớp giấy vừa gấp lên rồi đặt xuống. */
+  kind: 'fold' | 'mark' | 'lift';
+  line: Line;
+  angle: Track;
+  press?: Track;
+  /** Độ phồng của nếp khi chưa miết. */
+  radius: number;
+  /** Gấp ra phía sau tờ giấy thay vì ra phía trước. */
+  back?: boolean;
+  /** Vòng sát lớp giấy của chính nó, dùng khi luồn vào trong. */
+  inner?: boolean;
+  /** Chỉ lấy phần giấy đã được mọi nếp này đưa đi (số thứ tự trong `folds`). */
+  only?: number[];
+  /** Bỏ qua phần giấy đã được một trong các nếp này đưa đi. */
+  except?: number[];
+  /** [hiện, tắt] nét đứt trong bước; bỏ trống thì không vẽ. */
+  guide?: [number, number];
+}
+export interface LayersDef {
+  /** Góc xoay ban đầu của tờ giấy gốc và chỗ đặt tâm của nó. */
+  turn: number;
+  centre: Vec2;
+  folds: LayerFold[];
+  /** Mở phồng hình đã gấp: hai mặt tách nhau ở mép dưới, dính nhau ở mép trên `top` và hai cạnh bên. */
+  open?: {
+    amount: Track;
+    angle: number;
+    top: number;
+    halfTop: number;
+    slope: number;
+    /** Nếp đưa giấy sang mặt trước, mặt sau; phần còn lại xét theo nếp đầu tiên. */
+    front: number[];
+    back: number[];
+  };
+}
+
 export interface ArrowDef {
   step: number;
   /** Toạ độ trên hình đang gấp, số thứ ba là độ cao khỏi mặt giấy (mặc định 0,5). */
@@ -71,10 +110,14 @@ export interface SignDef {
   grip?: Vec2;
   /** Hoặc đặt ở toạ độ trên hình đang gấp, số thứ ba là độ cao. */
   at?: Vec3;
-  /** Trượt dần từ `at` tới đây; với `press` thì vẽ thêm mũi tên dọc đường miết. */
+  /** Trượt dần từ `at` tới đây; với `press` thì để lại nét đứt trên nếp gấp, giữ tới hết bước. */
   to?: Vec3;
   /** Vẽ thêm đường miết đối xứng qua đường giữa; ký hiệu vẫn chỉ có một. */
   mirror?: boolean;
+  /** Giữ nét đứt tới hết bước này, khi bước sau còn phải gấp theo nếp vừa miết. Bỏ trống thì hết bước là mất. */
+  keepUntil?: number;
+  /** Mép giấy của nếp `fold` (trong `folds`) nằm đè lên đường đang miết: vẽ nét đứt cả trên mép đó, từ `from` tới `to` dọc theo nếp. */
+  over?: { fold: number; from: Vec2; to: Vec2 };
 }
 
 export interface Motion {
@@ -86,13 +129,17 @@ export interface Motion {
   onTable?: boolean;
 }
 
-/** Mô hình đối xứng qua đường dấu giữa x = 0. Mép dưới tờ giấy nằm ở y = 0. */
+/**
+ * Mép dưới tờ giấy nằm ở y = 0. Dùng `folds` thì mô hình đối xứng qua đường dấu giữa x = 0;
+ * bài không đối xứng để `folds` rỗng và khai báo `layers`.
+ */
 export interface ModelDef {
   sheet: { width: number; height: number };
   /** Gấp đôi theo đường giữa rồi mở ra để lấy dấu. */
   centre?: { angle: Track; press: Track; radius: number; mark: Track };
   /** Các nếp gấp theo đúng thứ tự thực hiện. */
   folds: FoldDef[];
+  layers?: LayersDef;
   /** Bẻ thân theo đường giữa; `wingFold` là vị trí của nếp tạo cánh trong `folds`. */
   body?: { angle: Track; wingFold: number };
   arrows: ArrowDef[];

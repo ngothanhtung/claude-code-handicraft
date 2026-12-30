@@ -32,7 +32,8 @@ const angle = (step: number): Track => [
   { step, from: 0.17, to: 0.43, value: 160 },
   { step, from: 0.48, to: 0.58, value: 180 },
 ];
-const press = (step: number): Track => [{ step, from: 0.62, to: 0.8, value: 1 }];
+/** Giấy xẹp xuống ngay trước lượt miết, để thấy nét đứt hiện dần trên mép giấy. */
+const press = (step: number): Track => [{ step, from: 0.58, to: 0.67, value: 1 }];
 
 /** Mũi tên từ gần góc giấy tới gần chỗ góc đó sẽ nằm sau khi gấp. */
 const toward = (f: Line, from: Vec2, dx: number, dy: number): Vec2 => {
@@ -113,7 +114,7 @@ export const model: ModelDef = {
       { step: 1, from: 0.62, to: 0.84, value: 0 },
     ],
     press: [
-      { step: 1, from: 0.37, to: 0.54, value: 1 },
+      { step: 1, from: 0.35, to: 0.41, value: 1 },
       { step: 1, from: 0.57, to: 0.64, value: 0 },
     ],
     mark: [
@@ -155,7 +156,15 @@ export const model: ModelDef = {
     { step: 5, kind: 'press', time: [0.65, 0.86], at: [TIP_A - lock.at[1], lock.at[1], 0.6], to: [lock.at[1] - TIP_A, lock.at[1], 0.6] },
     { step: 6, kind: 'press', time: [0.65, 0.86], at: [onLine(side, TOP), TOP, 0.5], to: [onLine(side, 0), 0, 0.4], mirror: true },
     { step: 7, kind: 'flip', time: [0.02, 0.2], grip: [onLine(side, 4), 4] },
-    { step: 7, kind: 'press', time: [0.48, 0.59], at: [0, 0, 0.4], to: [0, TOP, 0.4] },
+    {
+      step: 7,
+      kind: 'press',
+      time: [0.48, 0.59],
+      at: [0, 0, 0.4],
+      to: [0, TOP, 0.4],
+      // Hai mép vai gấp ở bước 5 nay nằm sát đường giữa.
+      over: { fold: 2, from: reflect(side, 0, 0), to: reflect(side, 0, TOP) },
+    },
   ],
   centreY: {
     start: HEIGHT / 2,

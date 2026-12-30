@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { lessons } from '../lessons';
+import { measure } from '../lessons/mu-ca-lo/model';
 import { line, reflect, trackAt } from './math';
+import { createPaper } from './create-paper';
 import { Paper } from './paper';
+import { findPress } from './press';
 import type { ModelDef, Vec3 } from './types';
 
 const still = () => ({ position: [0, 0, 0] as Vec3, rotation: [0, 0, 0] as Vec3, target: [0, 0, 0] as Vec3 });
@@ -39,7 +42,7 @@ describe('Paper', () => {
 
   it('chia lưới đủ diện tích tờ giấy', () => {
     for (const model of [square, ...lessons.map((l) => l.model)]) {
-      const { material: m, indices: ix } = new Paper(model);
+      const { material: m, indices: ix } = createPaper(model);
       let area = 0;
       for (let i = 0; i < ix.length; i += 3) {
         const [a, b, c] = [ix[i] * 2, ix[i + 1] * 2, ix[i + 2] * 2];
@@ -50,7 +53,7 @@ describe('Paper', () => {
   });
 });
 
-describe.each(lessons)('Bài $title', (lesson) => {
+describe.each(lessons.filter((l) => !l.model.layers))('Bài $title', (lesson) => {
   const paper = new Paper(lesson.model);
   const { width, height } = lesson.model.sheet;
 
@@ -76,6 +79,23 @@ describe.each(lessons)('Bài $title', (lesson) => {
   });
 });
 
+describe.each(lessons)('Đường miết của bài $title', ({ model }) => {
+  it('nếp nào được miết cũng để lại nét đứt', () => {
+    const { centre, folds, layers, signs = [] } = model;
+    const creases = [
+      ...(centre ? [{ line: line(0, 0, 1, 0), press: centre.press }] : []),
+      ...folds,
+      ...(layers?.folds ?? []),
+    ];
+    for (const { line: f, press } of creases) {
+      if (!press?.length) continue;
+      const stroke = findPress(signs, f, press[0].step + press[0].from);
+      expect(stroke).toBeDefined();
+      expect(Math.abs(stroke!.time[0] - press[0].from)).toBeLessThan(0.1);
+    }
+  });
+});
+
 describe('Máy bay phản lực', () => {
   const { model } = lessons.find((l) => l.id === 'may-bay-phan-luc')!;
   const paper = new Paper(model);
@@ -90,5 +110,60 @@ describe('Máy bay phản lực', () => {
     const [x, y] = paper.deform(0, 29.7, paper.stateAt(3.99), [0, 0, 0]);
     expect(x).toBeCloseTo(0, 1);
     expect(y).toBeCloseTo(reflect(model.folds[1].line, 0, 29.7)[1], 1);
+  });
+});
+
+describe('Mũ ca lô', () => {
+  const { model, steps } = lessons.find((l) => l.id === 'mu-ca-lo')!;
+  const paper = createPaper(model);
+  const { H, RIM, TOP, SLANT_END, source } = measure;
+  /** Vị trí ở cuối bước `step` (đếm từ 1) của điểm (x, y) trên hình vuông xoay chéo. */
+  const after = (step: number, x: number, y: number) =>
+    paper.deform(...source(x, y), paper.stateAt(step - 0.001), [0, 0, 0]);
+
+  it('bước 2: hai góc giấy trùng nhau', () => {
+    const [x, y] = after(2, 0, 2 * H);
+    expect(x).toBeCloseTo(0, 1);
+    expect(y).toBeCloseTo(0, 0);
+  });
+
+  it('bước 4 và 5: góc bên chạm đường dấu giữa, mép giấy nằm ngang', () => {
+    for (const [step, side] of [[4, 1], [5, -1]]) {
+      const corner = after(step, side * H, H);
+      const edge = after(step, side * (RIM + 0.5), RIM + 0.5);
+      expect(Math.abs(corner[0])).toBeLessThan(0.15);
+      expect(Math.abs(corner[1] - RIM)).toBeLessThan(0.15);
+      expect(Math.abs(edge[1] - RIM)).toBeLessThan(0.15);
+    }
+  });
+
+  it('bước 6: chỉ một lớp giấy được gấp lên', () => {
+    expect(Math.abs(after(6, 0, 0)[1] - 2 * RIM)).toBeLessThan(0.3);
+    expect(Math.abs(after(6, 0, 2 * H)[1])).toBeLessThan(0.3);
+  });
+
+  it('bước 8: không còn phần giấy nào thò ra ngoài mũ', () => {
+    const s = paper.stateAt(7.999);
+    for (let i = 0; i < paper.material.length; i += 2) {
+      const [x, y] = paper.deform(paper.material[i], paper.material[i + 1], s, [0, 0, 0]);
+      expect(y).toBeGreaterThan(RIM - 0.3);
+      expect(y).toBeLessThan(H + 0.3);
+      expect(Math.abs(x)).toBeLessThan(RIM + 0.3);
+    }
+    expect(SLANT_END[1]).toBeLessThan(H);
+    expect(TOP).toBeLessThan(RIM);
+  });
+
+  it('không có toạ độ hỏng và giấy không bị giật giữa hai khung hình', () => {
+    const probes = [[0, 0], [0, 2 * H], [H, H], [-H, H], [0, H]].map(([x, y]) => source(x, y));
+    for (const [x, y] of probes) {
+      let last = [...paper.deform(x, y, paper.stateAt(0), [0, 0, 0])];
+      for (let p = 0.002; p < steps.length; p += 0.002) {
+        const now = [...paper.deform(x, y, paper.stateAt(p), [0, 0, 0])];
+        expect(now.every(Number.isFinite)).toBe(true);
+        expect(Math.hypot(...now.map((v, i) => v - last[i]))).toBeLessThan(1.6);
+        last = now;
+      }
+    }
   });
 });

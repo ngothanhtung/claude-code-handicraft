@@ -21,11 +21,13 @@ import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { Scene } from '@babylonjs/core/scene';
 import { ShadowOnlyMaterial } from '@babylonjs/materials/shadowOnly/shadowOnlyMaterial';
-import { clamp, ease, lerp, rad, seg, trackAt } from './math';
-import { type CreaseSegment, Paper, type PaperState } from './paper';
+import { clamp, ease, lerp, line, rad, seg, trackAt } from './math';
+import { createPaper, type AnyPaper } from './create-paper';
+import type { CreaseSegment } from './cells';
 import type { Player } from './player';
+import { alongLine, findPress, type PressStroke } from './press';
 import { createSign } from './signs';
-import type { ArrowDef, Lesson, SignDef, Track, Vec2, Vec3 } from './types';
+import type { ArrowDef, Lesson, Line, SignDef, Track, Vec2, Vec3 } from './types';
 
 const hex = (c: string) => Color3.FromHexString(c);
 const FOLD_ARROW_TIME = [0.05, 0.17, 0.58, 0.64] as const;
@@ -38,7 +40,33 @@ interface CreaseMark {
   points: Vec3[];
   buffer: Float32Array;
   opacity: (p: number) => number;
+  /** Số nét đứt đã hiện, tính từ đầu nếp. */
+  shown: (p: number) => number;
+  perDash: { points: number; indices: number };
 }
+interface MarkStyle {
+  /** Phần có mực trong mỗi cm. */
+  ink: number;
+  /** Các mốc theo bề ngang nét, trùng chỗ cắt ô để nét ôm sát mép giấy cong. */
+  across: number[];
+  color: string;
+  /** Chừa hai đầu nếp để nét không thò ra ngoài giấy. */
+  trim: number;
+  /** Chỉ vẽ mặt ngoài của mép gấp, mặt trong bị giấy che. */
+  outside?: boolean;
+}
+const PRESS_COLOR = '#0f7a37';
+const both = (list: number[]) => [...list.map((v) => -v).reverse(), 0, ...list];
+/** Nếp sắp gấp. */
+const GUIDE: MarkStyle = { ink: 0.62, across: [-0.075, 0.075], color: '#1546a0', trim: 0 };
+/** Đường dấu giữa: nét liền, mờ, giữ lại để so mép giấy. */
+const CENTRE: MarkStyle = { ink: 1, across: [-0.045, 0.045], color: '#8ea9d6', trim: 0 };
+/** Nếp đã miết rồi mở ra, nằm giữa mặt giấy. */
+const PRESSED_OPEN: MarkStyle = { ink: 0.62, across: both([0.025, 0.06, 0.09]), color: PRESS_COLOR, trim: 0.1 };
+/** Đường giữa lúc gấp đôi thân: phải vắt qua cả chồng giấy dày. */
+const PRESSED_BODY: MarkStyle = { ink: 0.62, across: both([0.025, 0.06, 0.11, 0.18, 0.28, 0.36]), color: PRESS_COLOR, trim: 0.2 };
+/** Nếp đã miết và gập sát: nét vắt qua mép giấy, mỗi mặt thấy một nửa nên vẽ rộng hơn. */
+const PRESSED_EDGE: MarkStyle = { ink: 0.62, across: both([0.025, 0.06, 0.11, 0.18]), color: PRESS_COLOR, trim: 0.2, outside: true };
 /** Mũi tên tan sớm hơn mép giấy một chút (radian) để giấy không đè lên. */
 const ARROW_LEAD = 0.1;
 
@@ -51,6 +79,8 @@ interface Arrow {
   tube: Mesh;
   tip: Mesh;
   material: StandardMaterial;
+  /** Chỉ vẽ đầu mũi tên: lúc miết, phần thân là nét đứt để lại trên giấy. */
+  headOnly: boolean;
   /** Đoạn đang vẽ, tính theo phần của `path`. */
   drawn: [tail: number, head: number];
 }
@@ -85,7 +115,7 @@ export class FoldViewer {
   private readonly scene: Scene;
   private readonly camera: ArcRotateCamera;
   private readonly sun: DirectionalLight;
-  private readonly paper: Paper;
+  private readonly paper: AnyPaper;
   private readonly root: TransformNode;
   private readonly front: Mesh;
   private readonly back: Mesh;
@@ -110,7 +140,7 @@ export class FoldViewer {
   private normalSign = 0;
 
   private readonly target = new Vector3();
-  private paperState: PaperState;
+  private paperState: ReturnType<AnyPaper['stateAt']>;
   private centreY = 0;
   private shown = -1;
   private userCamera = false;
@@ -141,7 +171,7 @@ export class FoldViewer {
     hemi.specular = Color3.Black();
     this.sun = this.createSun();
 
-    this.paper = new Paper(lesson.model);
+    this.paper = createPaper(lesson.model);
     this.paperState = this.paper.stateAt(0);
     const n = this.paper.vertexCount;
     this.positions = new Float32Array(n * 3);
@@ -337,10 +367,12 @@ export class FoldViewer {
 
     for (const m of this.marks) {
       const opacity = m.opacity(p);
-      m.mesh.setEnabled(opacity > 0.01);
-      if (opacity <= 0.01) continue;
+      const count = opacity > 0.01 ? m.shown(p) : 0;
+      m.mesh.setEnabled(count > 0);
+      if (!count) continue;
       m.material.alpha = opacity;
-      m.points.forEach((q, j) => this.put(m.buffer, j, q[0], q[1], q[2]));
+      for (let j = 0; j < count * m.perDash.points; j++) this.put(m.buffer, j, ...m.points[j]);
+      m.mesh.subMeshes[0].indexCount = count * m.perDash.indices;
       m.mesh.updateVerticesData('position', m.buffer);
     }
     for (const a of this.arrows) {
@@ -529,36 +561,75 @@ export class FoldViewer {
   }
 
   private createMarks() {
-    const { centre, folds } = this.lesson.model;
-    if (centre)
+    const { centre, folds, layers, body, signs = [] } = this.lesson.model;
+    const { creases, centreCrease } = this.paper;
+    const bodyAt = (step: number) => body?.angle.some((k) => k.step === step);
+    // Nếp đã miết để lại nét đứt tới hết bước đó, hoặc tới `keepUntil`.
+    const pressedAt = (name: string, segments: CreaseSegment[], fold: Line, start: number, style: MarkStyle, back = false) => {
+      const stroke = findPress(signs, fold, start);
+      if (!stroke) return;
+      const inStep = (p: number) => (p < stroke.until + 1 ? 1 : 0);
+      this.marks.push(this.createMark(name, segments, style, inStep, stroke, back));
+    };
+    const pressed = (name: string, segments: CreaseSegment[], fold: Line, press: Track | undefined, open: boolean, back = false) => {
+      if (press?.length) pressedAt(name, segments, fold, press[0].step + press[0].from, open ? PRESSED_OPEN : PRESSED_EDGE, back);
+    };
+    if (centre) {
+      this.marks.push(this.createMark('dauGiua', centreCrease, CENTRE, (p) => trackAt(centre.mark, p)));
+      // Đường giữa có thể được miết nhiều lần: lúc lấy dấu và lúc gấp thân.
+      signs.forEach(({ kind, step, time, at, to }, i) => {
+        if (kind === 'press' && at?.[0] === 0 && to?.[0] === 0)
+          pressedAt(`mietGiua${i}`, centreCrease, line(0, 0, 1, 0), step + time[0], bodyAt(step) ? PRESSED_BODY : PRESSED_OPEN);
+      });
+    }
+    signs.forEach(({ step, time, over }, i) => {
+      if (!over) return;
+      const { line: fold } = folds[over.fold];
+      const stroke = { step, until: step, time, from: alongLine(fold, over.from), to: alongLine(fold, over.to), through: false };
       this.marks.push(
-        this.createMark('dauGiua', this.paper.centreCrease, 1, 0.045, '#8ea9d6', (p) => trackAt(centre.mark, p)),
+        this.createMark(`mietMep${i}`, creases[over.fold], PRESSED_EDGE, (p) => (p < step + 1 ? 1 : 0), stroke),
       );
-    folds.forEach((f, k) =>
+    });
+    layers?.folds.forEach(({ step, guide, kind, line: fold, press, back }, k) => {
+      if (guide) {
+        const [on, off] = guide;
+        this.marks.push(
+          this.createMark(`dau${k}`, creases[k], GUIDE, (p) =>
+            p < step || p >= step + 1 ? 0 : seg(p - step, on, on + 0.05) * (1 - seg(p - step, off, off + 0.08)),
+          ),
+        );
+      }
+      pressed(`miet${k}`, creases[k], fold, press, kind === 'mark', back);
+    });
+    folds.forEach((f, k) => {
       this.marks.push(
-        this.createMark(`dau${k}`, this.paper.creases[k], 0.62, 0.075, '#1546a0', (p) => {
+        this.createMark(`dau${k}`, creases[k], GUIDE, (p) => {
           const u = p - f.step;
-          return u < 0 || u >= 1 ? 0 : seg(u, 0.02, 0.12) * (1 - seg(u, 0.55, 0.75));
+          return u < 0 || u >= 1 ? 0 : seg(u, 0.02, 0.12) * (1 - seg(u, 0.5, 0.64));
         }),
-      ),
-    );
+      );
+      pressed(`miet${k}`, creases[k], f.line, f.press, false);
+    });
   }
 
-  /** Nét đứt chu kỳ 1 cm, phần có mực dài `ink`. */
+  /** Nét đứt chu kỳ 1 cm. Có `stroke` thì các nét hiện dần theo tay miết. */
   private createMark(
     name: string,
     segments: CreaseSegment[],
-    ink: number,
-    width: number,
-    color: string,
+    { ink, across, color, trim, outside }: MarkStyle,
     opacity: CreaseMark['opacity'],
+    stroke?: PressStroke,
+    back = false,
   ): CreaseMark {
-    const points: Vec3[] = [];
-    const indices: number[] = [];
-    for (const { a, b, sa, sb } of segments) {
-      const min = Math.min(sa, sb);
-      const max = Math.max(sa, sb);
-      for (const side of [1, -1])
+    const mirrored = this.paper.sides.length > 1;
+    const ends = segments.flatMap(({ sa, sb }) => [sa, sb]);
+    const [first, last] = [Math.min(...ends) + trim, Math.max(...ends) - trim];
+    const dashes: { key: number; points: Vec3[] }[] = [];
+    for (const { a, b, sa, sb, up } of segments) {
+      const lifts = outside ? [0.004 * (back ? up : -up)] : [0.004, -0.004];
+      const min = Math.max(first, Math.min(sa, sb));
+      const max = Math.min(last, Math.max(sa, sb));
+      for (const side of this.paper.sides)
         for (let n = Math.floor(min); n <= max; n++) {
           const lo = Math.max(min, n);
           const hi = Math.min(max, n + ink);
@@ -570,21 +641,35 @@ export class FoldViewer {
           const [x0, y0] = at(lo);
           const [x1, y1] = at(hi);
           const l = Math.hypot(x1 - x0, y1 - y0) || 1;
-          const nx = (-(y1 - y0) * width) / l;
-          const ny = ((x1 - x0) * width) / l;
-          for (const lift of [0.004, -0.004]) {
-            const v = points.length;
-            for (const [x, y] of [
-              [x0 + nx, y0 + ny],
-              [x0 - nx, y0 - ny],
-              [x1 - nx, y1 - ny],
-              [x1 + nx, y1 + ny],
-            ])
-              points.push([side > 0 ? Math.max(0, x) : Math.min(-1e-9, x), y, lift]);
-            indices.push(v, v + 1, v + 2, v, v + 2, v + 3);
-          }
+          const [nx, ny] = [-(y1 - y0) / l, (x1 - x0) / l];
+          const points: Vec3[] = [];
+          for (const lift of lifts)
+            for (const w of across)
+              for (const [px, py] of [[x0, y0], [x1, y1]]) {
+                const x = px + nx * w;
+                points.push([!mirrored ? x : side > 0 ? Math.max(0, x) : Math.min(-1e-9, x), py + ny * w, lift]);
+              }
+          const middle = (n + ink / 2) * (side < 0 && stroke?.through ? -1 : 1);
+          dashes.push({ key: stroke ? (middle - stroke.from) * Math.sign(stroke.to - stroke.from) : 0, points });
         }
     }
+    dashes.sort((p, q) => p.key - q.key);
+    const points = dashes.flatMap((d) => d.points);
+    const indices: number[] = [];
+    const row = across.length * 2;
+    const faces = outside ? 1 : 2;
+    for (let v = 0; v < points.length; v += row)
+      for (let i = v; i < v + row - 2; i += 2) indices.push(i, i + 1, i + 3, i, i + 3, i + 2);
+
+    const shown = (p: number) => {
+      if (!stroke) return dashes.length;
+      const t = ease(seg(p - stroke.step, ...stroke.time));
+      if (t <= 0) return 0;
+      if (t >= 1) return dashes.length;
+      const reach = Math.abs(stroke.to - stroke.from) * t;
+      const n = dashes.findIndex((d) => d.key > reach);
+      return n < 0 ? dashes.length : n;
+    };
     const mesh = new Mesh(name, this.scene);
     const buffer = new Float32Array(points.length * 3);
     const data = new VertexData();
@@ -595,27 +680,27 @@ export class FoldViewer {
     mesh.material = material;
     mesh.parent = this.root;
     mesh.alwaysSelectAsActiveMesh = true;
-    return { mesh, material, points, buffer, opacity };
+    return { mesh, material, points, buffer, opacity, shown, perDash: { points: row * faces, indices: (row - 2) * 3 * faces } };
   }
 
-  private addArrow(def: ArrowDef, material: StandardMaterial) {
-    this.arrows.push(this.createArrow(def, 1, material));
-    if (def.mirror) this.arrows.push(this.createArrow(def, -1, material));
+  private addArrow(def: ArrowDef, material: StandardMaterial, headOnly = false) {
+    this.arrows.push(this.createArrow(def, 1, material, headOnly));
+    if (def.mirror) this.arrows.push(this.createArrow(def, -1, material, headOnly));
   }
 
   private createSigns(defs: SignDef[]) {
-    const material = this.flat('miet', '#0f7a37');
+    const material = this.flat('miet', PRESS_COLOR);
     for (const def of defs) {
       const element = createSign(def.kind);
       this.host.append(element);
       this.signs.push({ def, element });
       if (def.kind !== 'press' || !def.at || !def.to) continue;
       const [from, to] = def.time;
-      this.addArrow({ ...def, from: def.at, to: def.to, height: 0, time: [from, to, to + 0.04, to + 0.08] }, material);
+      this.addArrow({ ...def, from: def.at, to: def.to, height: 0, time: [from, to, to, to + 0.03] }, material, true);
     }
   }
 
-  private createArrow(def: ArrowDef, side: 1 | -1, material: StandardMaterial): Arrow {
+  private createArrow(def: ArrowDef, side: 1 | -1, material: StandardMaterial, headOnly: boolean): Arrow {
     const path = Array.from({ length: 41 }, (_, i) => {
       const t = i / 40;
       return new Vector3(
@@ -643,7 +728,7 @@ export class FoldViewer {
       m.alwaysSelectAsActiveMesh = true;
     }
     const length = path.reduce((sum, q, i) => (i ? sum + Vector3.Distance(q, path[i - 1]) : 0), 0);
-    return { def, side, node, path, length, tube, tip, material, drawn: [-1, -1] };
+    return { def, side, node, path, length, tube, tip, material, headOnly, drawn: [-1, -1] };
   }
 
   /** Phần mũi tên mà tờ giấy đã quét qua, đo bằng góc quay quanh nếp gấp. */
@@ -690,7 +775,7 @@ export class FoldViewer {
     const start = Math.min(tail, end - 0.06);
     const path = Array.from({ length: 37 }, (_, i) => at(lerp(start, end - 0.05, i / 36)));
     CreateTube('than', { path, instance: a.tube });
-    a.tube.setEnabled(tail < end - 0.06);
+    a.tube.setEnabled(!a.headOnly && tail < end - 0.06);
     const tip = at(end);
     const direction = tip.subtract(at(end - 0.06)).normalize();
     a.tip.position = tip.subtract(direction.scale(0.5));

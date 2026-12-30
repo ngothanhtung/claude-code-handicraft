@@ -1,6 +1,6 @@
 # Góc thủ công
 
-Web hướng dẫn gấp giấy 3D cho học sinh tiểu học. Bài đầu tiên: máy bay phản lực (Thủ công lớp 2).
+Web hướng dẫn gấp giấy 3D cho học sinh tiểu học. Đang có: mũ ca lô (Thủ công lớp 1), máy bay phản lực (Thủ công lớp 2).
 
 Công nghệ: React, Vite, TypeScript, Babylon.js.
 
@@ -28,9 +28,12 @@ Thư mục `dist/` đặt lên máy chủ web tĩnh nào cũng được, kể c�
 src/
   core/      Lõi gấp giấy, không dính React
     types.ts     Kiểu dữ liệu của một bài
-    paper.ts     Cắt và uốn tờ giấy theo nếp gấp
+    paper.ts     Tờ giấy đối xứng qua đường giữa (máy bay)
+    layers.ts    Gấp theo từng lớp giấy, hình không đối xứng (mũ ca lô)
+    cells.ts     Cắt ô, chia tam giác, dùng chung cho hai kiểu trên
     viewer.ts    Cảnh Babylon.js: giấy, mũi tên, máy quay
     signs.ts     Ký hiệu thao tác: Miết, Lật
+    press.ts     Ghép ký hiệu miết với nếp gấp để vẽ nét đứt
     player.ts    Bộ phát từng bước
   lessons/   Dữ liệu từng bài, mỗi bài một thư mục
   ui/        Giao diện React
@@ -40,9 +43,9 @@ src/
 
 ## Thêm một bài
 
-1. Tạo `src/lessons/<ten-bai>/`, lấy thư mục `may-bay-phan-luc` làm mẫu.
+1. Tạo `src/lessons/<ten-bai>/`, lấy thư mục `may-bay-phan-luc` (hình đối xứng) hoặc `mu-ca-lo` (hình không đối xứng) làm mẫu.
 2. `index.ts`: tên bài, lớp, lời từng bước, góc nhìn, thời gian.
-3. `model.ts`: khổ giấy, các nếp gấp theo thứ tự, mũi tên, chuyển động và ký hiệu thao tác (`signs`). Mỗi nếp là một đường thẳng `line(x, y, nx, ny)`: đi qua điểm `(x, y)`, còn `(nx, ny)` chỉ về phía được gấp lên. Góc gấp 180 là gập sát.
+3. `model.ts`: khổ giấy, các nếp gấp theo thứ tự, mũi tên, chuyển động và ký hiệu thao tác (`signs`). Mỗi nếp là một đường thẳng `line(x, y, nx, ny)`: đi qua điểm `(x, y)`, còn `(nx, ny)` chỉ về phía được gấp lên. Góc gấp 180 là gập sát. Nếp nào có miết (`press`) thì cần một ký hiệu `press` chạy dọc đúng nếp đó: nét đứt hiện dần theo tay miết rồi giữ lại tới hết bước đó; thêm `keepUntil` nếu bước sau còn gấp theo nếp này.
 4. Thêm bài vào danh sách trong `src/lessons/index.ts`.
 5. Ảnh nhỏ của từng bước được chụp tự động. Ảnh bìa `cover.webp` thì chạy `npm run dev`, mở bài, rồi gõ trong Console:
 
@@ -52,7 +55,9 @@ src/
 
    Dán vào thanh địa chỉ và lưu ảnh lại.
 
-### Giới hạn hiện tại của lõi
+### Hai kiểu gấp
 
-- Mô hình phải đối xứng qua đường dấu giữa.
-- Chỉ có nếp gập lên phía trên và bước bẻ thân, mở cánh. Chưa có kiểu gấp lộn vào trong, luồn giấy hay lật mặt giấy giữa chừng, nên các bài như thuyền cần bổ sung lõi trước.
+- `folds`: mô hình đối xứng qua đường dấu giữa, chỉ gập lên phía trên, thêm bước bẻ thân và mở cánh.
+- `layers`: gập ra trước hoặc ra sau (`back`), chọn lớp giấy (`only`, `except`), gấp lấy dấu rồi mở (`mark`), nhấc lớp giấy để luồn vào trong (`lift`), mở phồng (`open`). Khi dùng `layers` thì để `folds` rỗng.
+
+Chưa có kiểu gấp lộn ngược cả góc giấy như đầu chim, mũi thuyền.
